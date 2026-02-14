@@ -11,7 +11,20 @@ TARGET = Achai
 TARGET_CROSS = $(TARGET)_arm64
 
 # 源文件列表
-SRCS = src/main.c src/network/llm_client.c src/network/model_driver/model_driver_volcengine.c src/utils/cJSON.c src/core/context.c src/core/agent.c src/utils/logger.c src/skill/skills.c src/tools/registry.c src/tools/tool_list.c src/tools/definitions/run_shell.c
+SRCS = src/main.c \
+       src/network/llm_client.c \
+       src/network/model_driver/model_driver_volcengine.c \
+       src/utils/cJSON.c \
+       src/core/context.c \
+       src/core/agent.c \
+       src/core/scheduler.c \
+       src/utils/logger.c \
+       src/skill/skills.c \
+       src/tools/registry.c \
+       src/tools/tool_list.c \
+       src/tools/definitions/run_shell.c \
+       src/tools/definitions/timer.c
+
 OBJS = $(SRCS:.c=.o)
 
 # 默认目标：打印帮助

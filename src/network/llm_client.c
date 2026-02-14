@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <unistd.h>
 
 // 全局配置
 static LLMConfig g_config = {0};
@@ -139,8 +140,29 @@ LLMResponse* llm_chat(const LLMRequest* request) {
     // 注意：request 是 const，我们需要构建一个新的或者让驱动层处理
     // 由于我们已经在驱动层处理了 const LLMRequest，这里我们确保全局配置传递进去
     
-    // 委托给具体驱动
-    return g_driver->chat(&g_config, request);
+    // 委托给具体驱动，增加简单的重试机制
+    int max_retries = 3;
+    int retry_delay = 1; // 秒
+
+    for (int i = 0; i <= max_retries; i++) {
+        if (i > 0) {
+            printf("[LLM] Retry attempt %d/%d in %d seconds...\n", i, max_retries, retry_delay);
+            sleep(retry_delay);
+            retry_delay *= 2; // 指数退避
+        }
+
+        LLMResponse* resp = g_driver->chat(&g_config, request);
+        
+        if (resp) {
+            return resp; // 成功
+        }
+        
+        // 如果返回 NULL，说明发生了错误（可能是网络或 API 错误）
+        // 继续重试
+    }
+
+    fprintf(stderr, "[LLM] Error: Request failed after %d retries.\n", max_retries);
+    return NULL;
 }
 
 void llm_free_response(LLMResponse* resp) {
