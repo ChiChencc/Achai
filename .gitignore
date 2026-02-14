@@ -1,0 +1,30 @@
+# Ignore all files by default
+*
+
+# Allow directories
+!*/
+
+# Whitelist specific files and directories
+!src/
+!Makefile
+!.gitignore
+
+# Ignore specific sensitive or build files in whitelisted directories (if any)
+# (e.g. if you had .o files in src/ they would be ignored by default because of *, but good to be explicit if structure changes)
+*.o
+*.a
+Achai
+agent_demo
+agent_demo_arm64
+
+# Explicitly ignore root md and env files (covered by *, but for clarity)
+*.md
+.env
+.env.*
+
+# Ignore workspace and other data directories
+workspace/
+database/
+models/
+include/
+skills/
