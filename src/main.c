@@ -35,12 +35,18 @@ int main(int argc, char* argv[]) {
     // 初始化 MQTT (但不阻塞，后台运行)
     if (mqtt_init() == 0) {
         if (mqtt_connect_broker() == 0) {
+            printf("MQTT: Connected to %s:%s (Client ID: %s)\n", 
+                   getenv("MQTT_HOST") ? getenv("MQTT_HOST") : "localhost",
+                   getenv("MQTT_PORT") ? getenv("MQTT_PORT") : "1883",
+                   getenv("MQTT_CLIENT_ID") ? getenv("MQTT_CLIENT_ID") : "achai_client");
             mqtt_subscribe("achai/chat/in", 1);
         } else {
             LOG_E("[Main] Failed to connect to MQTT broker. Running in offline mode.");
+            printf("MQTT: Connection Failed (Offline Mode)\n");
         }
     } else {
         LOG_E("[Main] Failed to init MQTT.");
+        printf("MQTT: Init Failed\n");
     }
 
     // 初始化调度器
