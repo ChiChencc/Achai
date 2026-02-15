@@ -6,11 +6,42 @@
 #include "network/llm_client.h"
 #include "core/agent.h"
 #include "core/scheduler.h"
+#include "core/ipc.h"
+#include "network/mqtt_client.h"
 #include "utils/logger.h"
+#include "utils/env_loader.h"
+#include "utils/bootstrap.h"
 
 int main(int argc, char* argv[]) {
+    // 1. 加载环境变量 (必须最先执行)
+    load_dotenv();
+
+    // 2. 初始化运行环境 (检查/创建目录)
+    if (bootstrap_init() != 0) {
+        fprintf(stderr, "Fatal Error: Failed to initialize runtime environment.\n");
+        return 1;
+    }
+
     // 初始化日志
     logger_init();
+
+    // 初始化 IPC (管道)
+    if (ipc_init() != 0) {
+        fprintf(stderr, "Fatal Error: Failed to init IPC.\n");
+        return 1;
+    }
+    int ipc_fd = ipc_get_read_fd();
+
+    // 初始化 MQTT (但不阻塞，后台运行)
+    if (mqtt_init() == 0) {
+        if (mqtt_connect_broker() == 0) {
+            mqtt_subscribe("achai/chat/in", 1);
+        } else {
+            LOG_E("[Main] Failed to connect to MQTT broker. Running in offline mode.");
+        }
+    } else {
+        LOG_E("[Main] Failed to init MQTT.");
+    }
 
     // 初始化调度器
     scheduler_init();
@@ -70,6 +101,12 @@ int main(int argc, char* argv[]) {
         fd_set readfds;
         FD_ZERO(&readfds);
         FD_SET(STDIN_FILENO, &readfds);
+        if (ipc_fd != -1) {
+            FD_SET(ipc_fd, &readfds);
+        }
+
+        int max_fd = STDIN_FILENO;
+        if (ipc_fd > max_fd) max_fd = ipc_fd;
 
         // 获取下一个超时时间
         long long next_timeout_ms = scheduler_get_next_timeout_ms();
@@ -85,7 +122,7 @@ int main(int argc, char* argv[]) {
             // LOG_D("Wait for input (no timer)");
         }
 
-        int ret = select(STDIN_FILENO + 1, &readfds, NULL, NULL, ptimeout);
+        int ret = select(max_fd + 1, &readfds, NULL, NULL, ptimeout);
 
         if (ret == -1) {
             perror("select");
@@ -103,6 +140,13 @@ int main(int argc, char* argv[]) {
                 char* response = agent_run(agent, task_input);
                 if (response) {
                     printf("Achai: %s\n", response);
+                    
+                    // 发送回复到 MQTT (achai/chat/out)
+                    // TODO: 未来可以发到 achai/alert
+                    char alert_msg[4096];
+                    snprintf(alert_msg, sizeof(alert_msg), "[ALERT] %s", response);
+                    mqtt_publish("achai/chat/out", alert_msg, 1);
+                    
                     free(response);
                 }
                 
@@ -114,7 +158,30 @@ int main(int argc, char* argv[]) {
                 fflush(stdout);
             }
         } else {
-            // 用户输入
+            // 1. IPC 消息 (MQTT)
+            if (ipc_fd != -1 && FD_ISSET(ipc_fd, &readfds)) {
+                IPCMessage msg;
+                if (ipc_read_msg(&msg) > 0) {
+                    printf("\n[MQTT Message] Topic: %s\nPayload: %s\n", msg.source, msg.content);
+                    
+                    // 构造输入给 Agent
+                    // TODO: 区分来源，或者直接传内容
+                    char* response = agent_run(agent, msg.content);
+                    if (response) {
+                        printf("Achai: %s\n", response);
+                        
+                        // 发送回复到 MQTT
+                        mqtt_publish("achai/chat/out", response, 1);
+                        
+                        free(response);
+                    }
+                    
+                    printf(">>> ");
+                    fflush(stdout);
+                }
+            }
+
+            // 2. 用户输入 (Stdin)
             if (FD_ISSET(STDIN_FILENO, &readfds)) {
                 if (!fgets(input_buf, sizeof(input_buf), stdin)) {
                     break; // EOF

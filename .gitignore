@@ -5,11 +5,13 @@
 !*/
 
 # Whitelist files in root
-!Makefile
+!CMakeLists.txt
+!README.md
 !.gitignore
 
-# Whitelist src directory and everything inside it
+# Whitelist src and cmake directory and everything inside it
 !src/**
+!cmake/**
 
 # Re-ignore compiled object files anywhere
 *.o
@@ -18,9 +20,18 @@
 # Re-ignore binary
 Achai
 
-# Explicitly ignore other directories (just in case !*/ matched them)
+# Ignore build artifacts
+build/
+build_arm/
+cmake-build-*/
+
+# Ignore runtime data
 workspace/
 database/
 models/
 include/
 skills/
+.env
+
+# OS specific
+.DS_Store

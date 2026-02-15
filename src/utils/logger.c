@@ -13,23 +13,8 @@ void logger_init(void) {
     const char* debug_env = getenv("ACHAI_LOGGER");
     if (debug_env) {
         g_log_level = atoi(debug_env);
-        printf("[Logger] Log level set to %d (ENV).\n", g_log_level);
+        // printf("[Logger] Log level set to %d (ENV).\n", g_log_level);
         return;
-    }
-
-    // 2. Try .env file
-    FILE* fp = fopen(".env", "r");
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
-            line[strcspn(line, "\n")] = 0;
-            if (strncmp(line, "ACHAI_LOGGER=", 13) == 0) {
-                 g_log_level = atoi(line + 13);
-                 printf("[Logger] Log level set to %d (.env).\n", g_log_level);
-                 break;
-            }
-        }
-        fclose(fp);
     }
 }
 

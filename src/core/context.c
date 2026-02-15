@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <time.h>
 #include "context.h"
 
 #include "../utils/logger.h"
@@ -193,6 +194,21 @@ char* context_to_prompt(const AgentContext* ctx) {
     if (ctx->system_prompt) {
         append_str(&prompt, &size, "<sys>\n");
         append_str(&prompt, &size, ctx->system_prompt);
+        
+        // Inject Current Time and Weekday
+        time_t now = time(NULL);
+        struct tm* tm_now = localtime(&now);
+        char time_buf[128];
+        const char* weekdays[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+        
+        strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", tm_now);
+        
+        char context_info[256];
+        snprintf(context_info, sizeof(context_info), "\n\n[System Info]\nCurrent Time: %s\nCurrent Weekday: %s\n", 
+                 time_buf, weekdays[tm_now->tm_wday]);
+        
+        append_str(&prompt, &size, context_info);
+        
         append_str(&prompt, &size, "\n</sys>\n\n");
     }
 

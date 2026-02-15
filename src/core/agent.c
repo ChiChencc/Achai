@@ -240,29 +240,6 @@ Agent* agent_init(const char* model_id) {
     agent->config.max_steps = 5;
     
     // Override max_steps from .env if available
-    // Try to read ACHAI_MAX_STEPS from environment or .env file
-    // Note: Since we don't have a centralized config loader yet, we'll do a simple check here.
-    // Ideally, logger_init or main should handle .env loading globally.
-    // For now, let's just check getenv assuming .env might be sourced or we parse it manually like in logger.c
-    
-    // Simple manual .env parsing again (Consider moving this to a utils function later)
-    FILE* fp = fopen(".env", "r");
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
-            line[strcspn(line, "\n")] = 0;
-            if (strncmp(line, "ACHAI_MAX_STEPS=", 16) == 0) {
-                int val = atoi(line + 16);
-                if (val > 0) {
-                    agent->config.max_steps = val;
-                    // printf("[Agent] Max steps set to %d from .env\n", val);
-                }
-            }
-        }
-        fclose(fp);
-    }
-    
-    // Also check actual environment variable (priority over .env file)
     const char* env_steps = getenv("ACHAI_MAX_STEPS");
     if (env_steps) {
         int val = atoi(env_steps);
@@ -270,30 +247,26 @@ Agent* agent_init(const char* model_id) {
     }
 
     // Load ACHAI_WORKSPACE into environment variable for tools to use
-    // Re-read .env to find ACHAI_WORKSPACE since we didn't store it yet
-    if (fp) fp = fopen(".env", "r"); // Re-open
-    else fp = fopen(".env", "r");
-
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
-            line[strcspn(line, "\n")] = 0;
-            if (strncmp(line, "ACHAI_WORKSPACE=", 16) == 0) {
-                char* val = line + 16;
-                // Only set if not already set in env
-                if (!getenv("ACHAI_WORKSPACE")) {
-                    setenv("ACHAI_WORKSPACE", val, 1);
-                    // printf("[Agent] Workspace set to %s from .env\n", val);
-                }
-            } else if (strncmp(line, "ACHAI_SKILLS_DIR=", 17) == 0) {
-                char* val = line + 17;
-                // Only set if not already set in env
-                if (!getenv("ACHAI_SKILLS_DIR")) {
-                    setenv("ACHAI_SKILLS_DIR", val, 1);
-                }
-            }
-        }
-        fclose(fp);
+    // Note: Since load_dotenv() is called in main.c, ACHAI_WORKSPACE and ACHAI_SKILLS_DIR
+    // are already set if present in .env. We just need to check if they are missing
+    // and maybe set defaults if necessary (though env_loader handles .env loading).
+    
+    // For now, we assume if they are in .env, they are already in env.
+    // If not, we could set defaults here if we wanted to enforce a default workspace.
+    // But tools usually handle null envs or we set defaults in env_loader logic or here.
+    
+    // Let's just trust getenv() in tools.
+    // The previous code manually read .env again to setenv.
+    // Now load_dotenv() in main.c does that.
+    
+    // However, if ACHAI_SKILLS_DIR is not set, we might want a fallback.
+    // But agent_init used to check getenv and fallback.
+    // The previous code:
+    // if (!getenv("ACHAI_SKILLS_DIR")) setenv(..., "skills", 1);
+    // Let's keep that logic for robustness if not in .env
+    
+    if (!getenv("ACHAI_SKILLS_DIR")) {
+        setenv("ACHAI_SKILLS_DIR", "skills", 1);
     }
 
     agent->config.model_id = model_id ? strdup(model_id) : NULL;

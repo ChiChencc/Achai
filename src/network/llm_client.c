@@ -17,34 +17,13 @@ static LLMDriver* g_available_drivers[] = {
 };
 
 // 简单的 .env 解析器 (从 main.c 迁移过来并增强)
-static char* load_env_key(const char* key) {
-    FILE* fp = fopen(".env", "r");
-    if (!fp) return NULL;
-
-    char line[256];
-    char* value = NULL;
-    size_t key_len = strlen(key);
-
-    while (fgets(line, sizeof(line), fp)) {
-        // 去除换行符
-        line[strcspn(line, "\n")] = 0;
-        
-        // 匹配 KEY=
-        if (strncmp(line, key, key_len) == 0 && line[key_len] == '=') {
-            value = strdup(line + key_len + 1);
-            break;
-        }
-    }
-    
-    fclose(fp);
-    return value;
-}
+// static char* load_env_key(const char* key) { ... } // Removed
 
 // 获取配置值的辅助函数（优先环境变量，其次 .env）
 static char* get_config_value(const char* env_key) {
     char* val = getenv(env_key);
     if (val) return strdup(val);
-    return load_env_key(env_key);
+    return NULL;
 }
 
 // 辅助：将字符串转换为大写并添加 _API_KEY 后缀
