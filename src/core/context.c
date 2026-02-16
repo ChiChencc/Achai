@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "context.h"
+#include "utils/sds.h"
 
 #include "../utils/logger.h"
 
@@ -31,6 +32,7 @@ void context_free(AgentContext* ctx) {
     if (ctx->loaded_skills_json) free(ctx->loaded_skills_json);
     if (ctx->tool_list_json) free(ctx->tool_list_json);
     if (ctx->last_tool_result) free(ctx->last_tool_result);
+    if (ctx->task_status) free(ctx->task_status);
 
     // Free ReAct history
     ReActItem* react = ctx->react_history;
@@ -176,33 +178,15 @@ void context_clear_chat_history(AgentContext* ctx) {
 
 // --- Serialization ---
 
-// Helper to append string with reallocation
-static void append_str(char** dest, size_t* size, const char* src) {
-    if (!src) return;
-    size_t src_len = strlen(src);
-    size_t current_len = *dest ? strlen(*dest) : 0;
-    size_t new_size = current_len + src_len + 1;
-
-    // Simple realloc strategy (can be optimized)
-    char* new_dest = (char*)realloc(*dest, new_size);
-    if (new_dest) {
-        *dest = new_dest;
-        if (current_len == 0) (*dest)[0] = '\0'; // Initialize if new
-        strcat(*dest, src);
-        *size = new_size;
-    }
-}
-
-char* context_to_prompt(const AgentContext* ctx) {
+sds context_to_prompt(const AgentContext* ctx) {
     if (!ctx) return NULL;
 
-    char* prompt = NULL;
-    size_t size = 0;
+    sds prompt = sdsempty();
 
     // 1. <sys>
     if (ctx->system_prompt) {
-        append_str(&prompt, &size, "<sys>\n");
-        append_str(&prompt, &size, ctx->system_prompt);
+        prompt = sdscat(prompt, "<sys>\n");
+        prompt = sdscat(prompt, ctx->system_prompt);
         
         // Inject Current Time and Weekday
         time_t now = time(NULL);
@@ -212,79 +196,74 @@ char* context_to_prompt(const AgentContext* ctx) {
         
         strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", tm_now);
         
-        char context_info[256];
-        snprintf(context_info, sizeof(context_info), "\n\n[System Info]\nCurrent Time: %s\nCurrent Weekday: %s\n", 
+        prompt = sdscatprintf(prompt, "\n\n[System Info]\nCurrent Time: %s\nCurrent Weekday: %s\n", 
                  time_buf, weekdays[tm_now->tm_wday]);
         
-        append_str(&prompt, &size, context_info);
-        
-        append_str(&prompt, &size, "\n</sys>\n\n");
+        prompt = sdscat(prompt, "\n</sys>\n\n");
     }
 
     // 2. <chat>
     if (ctx->chat_history) {
-        append_str(&prompt, &size, "<chat>\n");
+        prompt = sdscat(prompt, "<chat>\n");
         ChatMessage* msg = ctx->chat_history;
         while (msg) {
-            append_str(&prompt, &size, msg->role);
-            append_str(&prompt, &size, ": ");
-            append_str(&prompt, &size, msg->content);
-            append_str(&prompt, &size, "\n");
+            prompt = sdscat(prompt, msg->role);
+            prompt = sdscat(prompt, ": ");
+            prompt = sdscat(prompt, msg->content);
+            prompt = sdscat(prompt, "\n");
             msg = msg->next;
         }
-        append_str(&prompt, &size, "</chat>\n\n");
+        prompt = sdscat(prompt, "</chat>\n\n");
     }
 
     // 1.5 <task>
-    append_str(&prompt, &size, "<task>\n");
+    prompt = sdscat(prompt, "<task>\n");
     if (ctx->task_status) {
-        append_str(&prompt, &size, ctx->task_status);
+        prompt = sdscat(prompt, ctx->task_status);
     } else {
         // Initial state hint
-        append_str(&prompt, &size, "(No tasks yet. Please decompose the user request into tasks here.)");
+        prompt = sdscat(prompt, "(No tasks yet. Please decompose the user request into tasks here.)");
     }
-    append_str(&prompt, &size, "\n</task>\n\n");
+    prompt = sdscat(prompt, "\n</task>\n\n");
 
     // 2. <skill_list>
     if (ctx->skill_list_json) {
-        append_str(&prompt, &size, "<skill_list>\n");
-        append_str(&prompt, &size, ctx->skill_list_json);
-        append_str(&prompt, &size, "\n</skill_list>\n\n");
+        prompt = sdscat(prompt, "<skill_list>\n");
+        prompt = sdscat(prompt, ctx->skill_list_json);
+        prompt = sdscat(prompt, "\n</skill_list>\n\n");
     }
 
     // 3. <skill>
     if (ctx->loaded_skills_json) {
         LOG_D("Appending <skill> section to prompt");
-        append_str(&prompt, &size, "<skill>\n");
-        append_str(&prompt, &size, ctx->loaded_skills_json);
-        append_str(&prompt, &size, "\n</skill>\n\n");
+        prompt = sdscat(prompt, "<skill>\n");
+        prompt = sdscat(prompt, ctx->loaded_skills_json);
+        prompt = sdscat(prompt, "\n</skill>\n\n");
     } else {
         LOG_D("Skipping <skill> section (loaded_skills_json is NULL)");
     }
 
     // 4. <tool_list>
     if (ctx->tool_list_json) {
-        append_str(&prompt, &size, "<tool_list>\n");
-        append_str(&prompt, &size, ctx->tool_list_json);
-        append_str(&prompt, &size, "\n</tool_list>\n\n");
+        prompt = sdscat(prompt, "<tool_list>\n");
+        prompt = sdscat(prompt, ctx->tool_list_json);
+        prompt = sdscat(prompt, "\n</tool_list>\n\n");
     }
 
     // 5. <act_result>
     if (ctx->last_tool_result) {
-        append_str(&prompt, &size, "<act_result>\n");
-        append_str(&prompt, &size, ctx->last_tool_result);
-        append_str(&prompt, &size, "\n</act_result>\n\n");
+        prompt = sdscat(prompt, "<act_result>\n");
+        prompt = sdscat(prompt, ctx->last_tool_result);
+        prompt = sdscat(prompt, "\n</act_result>\n\n");
     }
 
     // 7. <react>
     if (ctx->react_history) {
-        append_str(&prompt, &size, "<react>\n");
+        prompt = sdscat(prompt, "<react>\n");
         
         // Add step info header
         if (ctx->max_steps > 0) {
-            char step_info[64];
-            snprintf(step_info, sizeof(step_info), "Current Step: %d / %d\n\n", ctx->current_step, ctx->max_steps);
-            append_str(&prompt, &size, step_info);
+            prompt = sdscatprintf(prompt, "Current Step: %d / %d\n\n", ctx->current_step, ctx->max_steps);
         }
 
         ReActItem* item = ctx->react_history;
@@ -307,20 +286,20 @@ char* context_to_prompt(const AgentContext* ctx) {
             }
 
             if (!has_label) {
-                append_str(&prompt, &size, type_str);
-                append_str(&prompt, &size, ": ");
+                prompt = sdscat(prompt, type_str);
+                prompt = sdscat(prompt, ": ");
             }
             
-            append_str(&prompt, &size, item->content);
-            append_str(&prompt, &size, "\n");
+            prompt = sdscat(prompt, item->content);
+            prompt = sdscat(prompt, "\n");
             
             if (item->type == REACT_OBSERVE) {
-                append_str(&prompt, &size, "---\n");
+                prompt = sdscat(prompt, "---\n");
             }
             
             item = item->next;
         }
-        append_str(&prompt, &size, "</react>\n");
+        prompt = sdscat(prompt, "</react>\n");
     }
 
     return prompt;

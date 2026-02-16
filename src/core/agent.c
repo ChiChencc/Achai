@@ -12,6 +12,7 @@
 #include "../network/llm_client.h"
 #include "../utils/cJSON.h"
 #include "../utils/logger.h"
+#include "../utils/sds.h"
 
 // --- Internal Structures ---
 
@@ -253,7 +254,7 @@ static void llm_task_worker(void* arg) {
     }
 
     // Cleanup Args
-    free(args->prompt);
+    sdsfree(args->prompt);
     free(args->model_id);
     free(args);
 }

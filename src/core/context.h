@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include "utils/sds.h"
 
 // ReAct Step Types
 typedef enum {
