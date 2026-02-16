@@ -1,44 +1,77 @@
 cmake_minimum_required(VERSION 3.10)
+
+# Project Definition
 project(ACHAI VERSION 2.2 LANGUAGES C)
 
-# 设置 C 标准
+# C Standard
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED True)
 
-# 编译选项
-add_compile_options(-Wall -Wextra -O2)
+# --- Compiler Options & Security Flags (Global) ---
+# Apply these flags to ALL targets (including dependencies like Paho MQTT)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message(STATUS "Debug build detected: Enabling AddressSanitizer and Security Flags")
+    add_compile_options(
+        -O0 -g                      # Disable optimization for better debugging
+        -fsanitize=address          # AddressSanitizer (ASan)
+        -fsanitize=undefined        # UndefinedBehaviorSanitizer (UBSan)
+        -fno-omit-frame-pointer     # Better stack traces
+        -fstack-protector-strong    # Stack smashing protection
+    )
+else()
+    message(STATUS "Release build detected: Enabling optimizations")
+    add_compile_options(-O2)
+    add_definitions(-D_FORTIFY_SOURCE=2)
+endif()
 
 # --- Third Party: Paho MQTT C ---
-# 配置 Paho MQTT 选项：只编译静态库，不编译测试和文档，不使用 SSL (视需求而定，这里先禁用简化依赖)
+# Configure Paho MQTT to build static library only
 set(PAHO_BUILD_STATIC TRUE CACHE BOOL "Build static library" FORCE)
 set(PAHO_BUILD_SHARED FALSE CACHE BOOL "Build shared library" FORCE)
 set(PAHO_BUILD_DOCUMENTATION FALSE CACHE BOOL "Build documentation" FORCE)
 set(PAHO_BUILD_SAMPLES FALSE CACHE BOOL "Build sample programs" FORCE)
 set(PAHO_WITH_SSL FALSE CACHE BOOL "Build with SSL support" FORCE)
-set(PAHO_BUILD_TESTS FALSE CACHE BOOL "Build tests" FORCE) # 尝试禁用测试
+set(PAHO_ENABLE_TESTING FALSE CACHE BOOL "Build tests" FORCE)
 
-# 添加子目录
 add_subdirectory(third_party/paho.mqtt.c)
 
+# --- Dependencies ---
+find_package(CURL REQUIRED)
+
 # --- Source Files ---
-# 查找所有源文件 (排除 test_mqtt.c，避免多重 main 定义)
-file(GLOB_RECURSE SRC_FILES
-    "src/*.c"
-    "src/*.h"
-)
-# 从 SRC_FILES 中移除 src/test_mqtt.c
+# Find all source files in src/
+file(GLOB_RECURSE SRC_FILES "src/*.c")
+
+# Exclude test files from main executable to avoid multiple 'main' definitions
 list(REMOVE_ITEM SRC_FILES "${CMAKE_SOURCE_DIR}/src/test_mqtt.c")
 
-# 包含头文件路径
-include_directories(src)
-# 包含 Paho MQTT 头文件 (通常在 src 目录下)
-include_directories(third_party/paho.mqtt.c/src)
-
-# 添加主程序可执行文件
+# --- Main Executable: Achai ---
 add_executable(Achai ${SRC_FILES})
-target_link_libraries(Achai PRIVATE m paho-mqtt3c-static pthread)
 
-# 添加 MQTT 测试程序
+# Include Directories
+target_include_directories(Achai PRIVATE
+    src
+    ${CURL_INCLUDE_DIRS}
+    third_party/paho.mqtt.c/src
+)
+
+# Compile Options (Strict warnings for OUR code only)
+target_compile_options(Achai PRIVATE -Wall -Wextra)
+
+# Link Libraries
+target_link_libraries(Achai PRIVATE
+    m
+    paho-mqtt3c-static
+    pthread
+    ${CURL_LIBRARIES}
+)
+
+# Add Sanitizer Link Flags for Debug Build
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_link_libraries(Achai PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()
+
+# --- Test Executable: test_mqtt ---
 add_executable(test_mqtt 
     src/test_mqtt.c 
     src/network/mqtt_client.c 
@@ -46,9 +79,26 @@ add_executable(test_mqtt
     src/utils/logger.c 
     src/utils/cJSON.c
 )
-target_link_libraries(test_mqtt PRIVATE m paho-mqtt3c-static pthread)
 
-# 打印构建信息
+target_include_directories(test_mqtt PRIVATE
+    src
+    third_party/paho.mqtt.c/src
+)
+
+# Strict warnings for test code
+target_compile_options(test_mqtt PRIVATE -Wall -Wextra)
+
+target_link_libraries(test_mqtt PRIVATE
+    m
+    paho-mqtt3c-static
+    pthread
+)
+
+# Add Sanitizer Link Flags for Debug Build
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_link_libraries(test_mqtt PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()
+
+# --- Build Info ---
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "Compiler: ${CMAKE_C_COMPILER}")
-message(STATUS "Source files found: ${SRC_FILES}")

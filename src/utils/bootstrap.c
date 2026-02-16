@@ -11,6 +11,7 @@
 // 默认配置
 #define DEFAULT_WORKSPACE_DIR "workspace"
 #define DEFAULT_SKILLS_DIR "skills"
+#define DEFAULT_LOGS_DIR "logs"
 #define DEFAULT_DATA_DIR "data" // 后续可能用到
 
 // 递归创建目录 (类似于 mkdir -p)
@@ -99,7 +100,12 @@ int bootstrap_init(void) {
         ret = -1;
     }
 
-    // 3. Data Directory (Optional, for future use like sqlite db)
+    // 3. Logs Directory
+    if (ensure_directory("ACHAI_LOGS_DIR", DEFAULT_LOGS_DIR, "Logs") != 0) {
+        ret = -1;
+    }
+
+    // 4. Data Directory (Optional, for future use like sqlite db)
     // if (ensure_directory("ACHAI_DATA_DIR", DEFAULT_DATA_DIR, "Data") != 0) {
     //     ret = -1;
     // }

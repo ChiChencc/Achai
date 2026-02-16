@@ -15,6 +15,7 @@ AgentContext* context_init(void) {
         ctx->skill_list_json = NULL;
         ctx->loaded_skills_json = NULL;
         ctx->tool_list_json = NULL;
+        ctx->task_status = NULL;
         ctx->react_history = NULL;
         ctx->last_tool_result = NULL;
         ctx->chat_history = NULL;
@@ -130,6 +131,14 @@ void context_set_tool_result(AgentContext* ctx, const char* json_result) {
     ctx->last_tool_result = json_result ? strdup(json_result) : NULL;
 }
 
+// --- Task Status Management ---
+
+void context_set_task_status(AgentContext* ctx, const char* status) {
+    if (!ctx) return;
+    if (ctx->task_status) free(ctx->task_status);
+    ctx->task_status = status ? strdup(status) : NULL;
+}
+
 // --- Chat History Management ---
 
 void context_add_chat_message(AgentContext* ctx, const char* role, const char* content) {
@@ -212,6 +221,30 @@ char* context_to_prompt(const AgentContext* ctx) {
         append_str(&prompt, &size, "\n</sys>\n\n");
     }
 
+    // 2. <chat>
+    if (ctx->chat_history) {
+        append_str(&prompt, &size, "<chat>\n");
+        ChatMessage* msg = ctx->chat_history;
+        while (msg) {
+            append_str(&prompt, &size, msg->role);
+            append_str(&prompt, &size, ": ");
+            append_str(&prompt, &size, msg->content);
+            append_str(&prompt, &size, "\n");
+            msg = msg->next;
+        }
+        append_str(&prompt, &size, "</chat>\n\n");
+    }
+
+    // 1.5 <task>
+    append_str(&prompt, &size, "<task>\n");
+    if (ctx->task_status) {
+        append_str(&prompt, &size, ctx->task_status);
+    } else {
+        // Initial state hint
+        append_str(&prompt, &size, "(No tasks yet. Please decompose the user request into tasks here.)");
+    }
+    append_str(&prompt, &size, "\n</task>\n\n");
+
     // 2. <skill_list>
     if (ctx->skill_list_json) {
         append_str(&prompt, &size, "<skill_list>\n");
@@ -236,7 +269,14 @@ char* context_to_prompt(const AgentContext* ctx) {
         append_str(&prompt, &size, "\n</tool_list>\n\n");
     }
 
-    // 5. <react>
+    // 5. <act_result>
+    if (ctx->last_tool_result) {
+        append_str(&prompt, &size, "<act_result>\n");
+        append_str(&prompt, &size, ctx->last_tool_result);
+        append_str(&prompt, &size, "\n</act_result>\n\n");
+    }
+
+    // 7. <react>
     if (ctx->react_history) {
         append_str(&prompt, &size, "<react>\n");
         
@@ -255,13 +295,14 @@ char* context_to_prompt(const AgentContext* ctx) {
                 case REACT_THINK: type_str = "Think"; break;
                 case REACT_ACT: type_str = "Act"; break;
                 case REACT_OBSERVE: type_str = "Observe"; break;
+                case REACT_TASK: type_str = "Task"; break;
             }
             // If the content already starts with the label (e.g. "Think:"), skip adding the label again.
             // This handles the case where we store the raw LLM output which includes "Think: ... Act: ..."
             // We check for "Think:", "Act:", "Observe:" at the start of content (case insensitive or sensitive).
             
             bool has_label = false;
-            if (strncmp(item->content, "Think:", 6) == 0 || strncmp(item->content, "Act:", 4) == 0 || strncmp(item->content, "Observe:", 8) == 0) {
+            if (strncmp(item->content, "Think:", 6) == 0 || strncmp(item->content, "Act:", 4) == 0 || strncmp(item->content, "Observe:", 8) == 0 || strncmp(item->content, "Task:", 5) == 0) {
                 has_label = true;
             }
 
@@ -279,28 +320,7 @@ char* context_to_prompt(const AgentContext* ctx) {
             
             item = item->next;
         }
-        append_str(&prompt, &size, "</react>\n\n");
-    }
-
-    // 6. <tool_result>
-    if (ctx->last_tool_result) {
-        append_str(&prompt, &size, "<tool_result>\n");
-        append_str(&prompt, &size, ctx->last_tool_result);
-        append_str(&prompt, &size, "\n</tool_result>\n\n");
-    }
-
-    // 7. <chat>
-    if (ctx->chat_history) {
-        append_str(&prompt, &size, "<chat>\n");
-        ChatMessage* msg = ctx->chat_history;
-        while (msg) {
-            append_str(&prompt, &size, msg->role);
-            append_str(&prompt, &size, ": ");
-            append_str(&prompt, &size, msg->content);
-            append_str(&prompt, &size, "\n");
-            msg = msg->next;
-        }
-        append_str(&prompt, &size, "</chat>\n");
+        append_str(&prompt, &size, "</react>\n");
     }
 
     return prompt;

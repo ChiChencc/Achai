@@ -8,7 +8,8 @@
 typedef enum {
     REACT_THINK,
     REACT_ACT,
-    REACT_OBSERVE
+    REACT_OBSERVE,
+    REACT_TASK
 } ReActItemType;
 
 // Linked List for ReAct History (Think -> Act -> Observe)
@@ -33,6 +34,7 @@ typedef struct {
     char* skill_list_json;        // <skill_list> (JSON)
     char* loaded_skills_json;     // <skill> (JSON)
     char* tool_list_json;         // <tool_list> (JSON)
+    char* task_status;            // <task> (Markdown List)
     
     ReActItem* react_history;     // <react>
     char* last_tool_result;       // <tool_result> (JSON Array)
@@ -64,6 +66,9 @@ void context_clear_react_history(AgentContext* ctx);
 
 // Tool Result Management
 void context_set_tool_result(AgentContext* ctx, const char* json_result);
+
+// Task Status Management
+void context_set_task_status(AgentContext* ctx, const char* status);
 
 // Chat History Management
 void context_add_chat_message(AgentContext* ctx, const char* role, const char* content);

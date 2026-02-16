@@ -21,6 +21,9 @@ extern int g_log_level;
 // Init function (checks ACHAI_DEBUG env var)
 void logger_init(void);
 
+// Cleanup function (close file)
+void logger_cleanup(void);
+
 // Core logging function
 void logger_log(int level, const char* file, int line, const char* fmt, ...);
 
@@ -52,6 +55,12 @@ void logger_log_json(int level, const char* file, int line, const char* title, c
         if (g_log_level >= LOG_LEVEL_DEBUG) { \
             logger_log(LOG_LEVEL_DEBUG, __FILE__, __LINE__, __VA_ARGS__); \
         } \
+    } while(0)
+
+// Warning macro
+#define LOG_W(...) \
+    do { \
+        logger_log(LOG_LEVEL_USER, __FILE__, __LINE__, "[WARN] " __VA_ARGS__); \
     } while(0)
 
 #define LOG_JSON_D(title, json_str) \

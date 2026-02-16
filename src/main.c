@@ -33,13 +33,19 @@ int main(int argc, char* argv[]) {
     int ipc_fd = ipc_get_read_fd();
 
     // 初始化 MQTT (但不阻塞，后台运行)
+    const char* topic_in = getenv("MQTT_TOPIC_IN");
+    if (!topic_in) topic_in = "achai/chat/in";
+
+    const char* topic_out = getenv("MQTT_TOPIC_OUT");
+    if (!topic_out) topic_out = "achai/chat/out";
+
     if (mqtt_init() == 0) {
         if (mqtt_connect_broker() == 0) {
             printf("MQTT: Connected to %s:%s (Client ID: %s)\n", 
                    getenv("MQTT_HOST") ? getenv("MQTT_HOST") : "localhost",
                    getenv("MQTT_PORT") ? getenv("MQTT_PORT") : "1883",
                    getenv("MQTT_CLIENT_ID") ? getenv("MQTT_CLIENT_ID") : "achai_client");
-            mqtt_subscribe("achai/chat/in", 1);
+            mqtt_subscribe(topic_in, 1);
         } else {
             LOG_E("[Main] Failed to connect to MQTT broker. Running in offline mode.");
             printf("MQTT: Connection Failed (Offline Mode)\n");
@@ -91,10 +97,12 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "Error: Failed to initialize agent.\n");
         return 1;
     }
+    
+    int agent_fd = agent_get_notify_fd(agent);
 
     char input_buf[4096];
 
-    printf("Achai (v2.2 ReAct) - Type 'exit' or 'quit' to leave.\n");
+    printf("Achai (v2.2 ReAct Async) - Type 'exit' or 'quit' to leave.\n");
     printf("Using Provider: %s, Model: %s, Max Steps: %d\n", 
             config->provider, 
             config->model_id, 
@@ -104,15 +112,25 @@ int main(int argc, char* argv[]) {
     fflush(stdout);
 
     while (1) {
+        // 检查 MQTT 重连
+        if (mqtt_check_reconnect() == 1) {
+            printf("MQTT: Reconnected\n");
+            mqtt_subscribe(topic_in, 1);
+        }
+
         fd_set readfds;
         FD_ZERO(&readfds);
         FD_SET(STDIN_FILENO, &readfds);
         if (ipc_fd != -1) {
             FD_SET(ipc_fd, &readfds);
         }
+        if (agent_fd != -1) {
+            FD_SET(agent_fd, &readfds);
+        }
 
         int max_fd = STDIN_FILENO;
         if (ipc_fd > max_fd) max_fd = ipc_fd;
+        if (agent_fd > max_fd) max_fd = agent_fd;
 
         // 获取下一个超时时间
         long long next_timeout_ms = scheduler_get_next_timeout_ms();
@@ -123,9 +141,6 @@ int main(int argc, char* argv[]) {
             timeout.tv_sec = next_timeout_ms / 1000;
             timeout.tv_usec = (next_timeout_ms % 1000) * 1000;
             ptimeout = &timeout;
-            // LOG_D("Wait for input or timer: %ld ms", next_timeout_ms);
-        } else {
-            // LOG_D("Wait for input (no timer)");
         }
 
         int ret = select(max_fd + 1, &readfds, NULL, NULL, ptimeout);
@@ -139,61 +154,59 @@ int main(int argc, char* argv[]) {
             if (task) {
                 printf("\n[Timer Triggered] %s\n", task->prompt);
                 
-                // 构造一个系统通知格式的用户输入
                 char task_input[1024];
-                snprintf(task_input, sizeof(task_input), "[System Event] Timer expired: %s", task->prompt);
+                snprintf(task_input, sizeof(task_input), "Timer expired: %s", task->prompt);
                 
-                char* response = agent_run(agent, task_input);
-                if (response) {
-                    printf("Achai: %s\n", response);
-                    
-                    // 发送回复到 MQTT (achai/chat/out)
-                    // TODO: 未来可以发到 achai/alert
-                    char alert_msg[4096];
-                    snprintf(alert_msg, sizeof(alert_msg), "[ALERT] %s", response);
-                    mqtt_publish("achai/chat/out", alert_msg, 1);
-                    
-                    free(response);
+                if (agent_handle_input(agent, "System Event", task_input) == 0) {
+                    // Task submitted
+                } else {
+                    printf("Achai: Busy.\n");
                 }
                 
                 if (task->prompt) free(task->prompt);
                 free(task);
-
-                // 重新打印提示符
-                printf(">>> ");
-                fflush(stdout);
             }
         } else {
-            // 1. IPC 消息 (MQTT)
+            // 1. Agent Notification (LLM Response)
+            if (agent_fd != -1 && FD_ISSET(agent_fd, &readfds)) {
+                char* response = agent_handle_completion(agent);
+                // If response is NULL, it means the agent is still thinking (multi-step)
+                // If response is NOT NULL, it means the agent finished a task or failed.
+                
+                if (response) {
+                    printf("\nAchai: %s\n", response);
+                    
+                    // Publish to MQTT
+                    mqtt_publish(topic_out, response, 1);
+                    
+                    free(response);
+                    printf(">>> ");
+                    fflush(stdout);
+                }
+                // If NULL, do nothing, agent is still running internally
+            }
+
+            // 2. IPC 消息 (MQTT)
             if (ipc_fd != -1 && FD_ISSET(ipc_fd, &readfds)) {
                 IPCMessage msg;
                 if (ipc_read_msg(&msg) > 0) {
                     printf("\n[MQTT Message] Topic: %s\nPayload: %s\n", msg.source, msg.content);
                     
-                    // 构造输入给 Agent
-                    // TODO: 区分来源，或者直接传内容
-                    char* response = agent_run(agent, msg.content);
-                    if (response) {
-                        printf("Achai: %s\n", response);
-                        
-                        // 发送回复到 MQTT
-                        mqtt_publish("achai/chat/out", response, 1);
-                        
-                        free(response);
+                    if (agent_handle_input(agent, "User", msg.content) == 0) {
+                        // Task submitted
+                    } else {
+                        printf("Achai: Busy.\n");
+                        mqtt_publish(topic_out, "System: Agent is busy.", 1);
                     }
-                    
-                    printf(">>> ");
-                    fflush(stdout);
                 }
             }
 
-            // 2. 用户输入 (Stdin)
+            // 3. 用户输入 (Stdin)
             if (FD_ISSET(STDIN_FILENO, &readfds)) {
                 if (!fgets(input_buf, sizeof(input_buf), stdin)) {
                     break; // EOF
                 }
 
-                // Remove newline
                 input_buf[strcspn(input_buf, "\n")] = 0;
 
                 if (strlen(input_buf) == 0) {
@@ -206,21 +219,19 @@ int main(int argc, char* argv[]) {
                     break;
                 }
 
-                char* response = agent_run(agent, input_buf);
-                if (response) {
-                    printf("Achai: %s\n", response);
-                    free(response);
+                if (agent_handle_input(agent, "User", input_buf) == 0) {
+                    // Task submitted
                 } else {
-                    printf("Achai: (No response)\n");
+                    printf("Achai: Busy thinking...\n");
+                    printf(">>> ");
+                    fflush(stdout);
                 }
-                
-                printf(">>> ");
-                fflush(stdout);
             }
         }
     }
 
     scheduler_cleanup();
     agent_free(agent);
+    logger_cleanup(); // Close log file
     return 0;
 }

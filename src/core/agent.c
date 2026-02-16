@@ -2,6 +2,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include "agent.h"
 #include "context.h"
 #include "../skill/skills.h"
@@ -10,35 +13,41 @@
 #include "../utils/cJSON.h"
 #include "../utils/logger.h"
 
-// Forward declaration
+// --- Internal Structures ---
+
+typedef struct {
+    char* prompt;
+    char* model_id;
+    int pipe_fd;
+} LLMTaskArgs;
+
+// --- Forward Declarations ---
+
 static bool parse_and_execute(const char* response, AgentContext* ctx);
+static void agent_step(Agent* agent);
 
-// --- Mock Implementations (Internal) ---
+// --- Helpers ---
 
-// Helper: Extract JSON from text (between Act: and Observe: or end)
-// Returns a new allocated string containing the JSON object
+// Helper: Extract JSON from text
 static char* extract_act_json(const char* content) {
     const char* start_tag = "Act:";
-    const char* start_tag_cn = "Act："; // Chinese colon
+    const char* start_tag_cn = "Act：";
     const char* end_tag = "Observe:";
-    const char* end_tag_cn = "Observe："; // Chinese colon
+    const char* end_tag_cn = "Observe：";
     
     char* start = strstr(content, start_tag);
     if (!start) start = strstr(content, start_tag_cn);
     
     if (!start) return NULL;
     
-    // Adjust start pointer based on which tag was found
     if (strncmp(start, start_tag, strlen(start_tag)) == 0) {
         start += strlen(start_tag);
     } else {
         start += strlen(start_tag_cn);
     }
     
-    // Skip whitespace
     while (*start == ' ' || *start == '\n') start++;
     
-    // Find end
     char* end = strstr(start, end_tag);
     if (!end) end = strstr(start, end_tag_cn);
     
@@ -56,79 +65,88 @@ static char* extract_act_json(const char* content) {
     return json_str;
 }
 
-// Helper: Extract Finished status from text
-// Returns true if Finished: True/true found
 static bool extract_finished_status(const char* content) {
     if (!content) return false;
-    
     const char* tag = "Finished:";
-    const char* tag_cn = "Finished："; // Chinese colon
-    
+    const char* tag_cn = "Finished：";
     const char* ptr = strstr(content, tag);
     if (!ptr) ptr = strstr(content, tag_cn);
-    
     if (!ptr) return false;
     
-    // Adjust ptr
-    if (strncmp(ptr, tag, strlen(tag)) == 0) {
-        ptr += strlen(tag);
-    } else {
-        ptr += strlen(tag_cn);
-    }
+    if (strncmp(ptr, tag, strlen(tag)) == 0) ptr += strlen(tag);
+    else ptr += strlen(tag_cn);
 
-    // Skip whitespace
     while (*ptr == ' ') ptr++;
-    
-    // Check for "True" or "true"
-    if (strncasecmp(ptr, "True", 4) == 0) {
-        return true;
-    }
-    
+    if (strncasecmp(ptr, "True", 4) == 0) return true;
     return false;
 }
 
-// Helper: Extract Answer from text
-// Returns a new allocated string containing the answer content, or NULL if not found
 static char* extract_answer(const char* content) {
     if (!content) return NULL;
-    
     const char* tag = "Answer:";
-    const char* tag_cn = "Answer："; // Chinese colon
-    
+    const char* tag_cn = "Answer：";
     const char* ptr = strstr(content, tag);
     if (!ptr) ptr = strstr(content, tag_cn);
-    
     if (!ptr) return NULL;
     
-    if (strncmp(ptr, tag, strlen(tag)) == 0) {
-        ptr += strlen(tag);
-    } else {
-        ptr += strlen(tag_cn);
-    }
+    if (strncmp(ptr, tag, strlen(tag)) == 0) ptr += strlen(tag);
+    else ptr += strlen(tag_cn);
 
-    // Skip whitespace
     while (*ptr == ' ') ptr++;
-    
     return strdup(ptr);
 }
 
-// Executes a single action and returns a cJSON object representing the result
+static char* extract_task_block(const char* content) {
+    if (!content) return NULL;
+    const char* start_tag = "Task:";
+    const char* start_tag_cn = "Task：";
+    const char* next_tag1 = "Think:";
+    const char* next_tag2 = "Act:";
+    
+    char* start = strstr(content, start_tag);
+    if (!start) start = strstr(content, start_tag_cn);
+    if (!start) return NULL;
+    
+    if (strncmp(start, start_tag, strlen(start_tag)) == 0) start += strlen(start_tag);
+    else start += strlen(start_tag_cn);
+    
+    while (*start == ' ' || *start == '\n' || *start == '\r') start++;
+    
+    char* end = strstr(start, next_tag1);
+    char* end2 = strstr(start, next_tag2);
+    
+    if (end && end2) end = (end < end2) ? end : end2;
+    else if (!end) end = end2;
+    
+    size_t len;
+    if (end) len = end - start;
+    else len = strlen(start);
+    
+    while (len > 0 && (start[len-1] == ' ' || start[len-1] == '\n' || start[len-1] == '\r')) len--;
+    
+    if (len == 0) return NULL;
+    
+    char* task_content = malloc(len + 1);
+    strncpy(task_content, start, len);
+    task_content[len] = '\0';
+    return task_content;
+}
+
 static cJSON* execute_single_action(const char* action, const char* target, cJSON* args, AgentContext* ctx) {
     cJSON* result_obj = cJSON_CreateObject();
     
     if (strcmp(action, "use_tool") == 0) {
         cJSON_AddStringToObject(result_obj, "tool_name", target);
-        
-        // Find tool in registry
+        if (args) cJSON_AddItemToObject(result_obj, "input_args", cJSON_Duplicate(args, 1));
+        else cJSON_AddArrayToObject(result_obj, "input_args");
+
         Tool* tool = tools_find(target);
         char* output = NULL;
         
         if (tool) {
-            // Execute real tool
             LOG_I("Invoking tool: %s", target);
             output = tool->func(args);
         } else {
-            // Unknown tool
             char err_buf[256];
             snprintf(err_buf, sizeof(err_buf), "Error: Unknown tool '%s'", target);
             output = strdup(err_buf);
@@ -141,9 +159,8 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
         cJSON_AddStringToObject(result_obj, "action", "load_skill");
         cJSON_AddStringToObject(result_obj, "target", target);
         
-        // Real skill loading
         const char* skills_dir = getenv("ACHAI_SKILLS_DIR");
-        if (!skills_dir) skills_dir = "skills"; // Fallback
+        if (!skills_dir) skills_dir = "skills";
 
         char* skill_json = skills_load_content(skills_dir, target);
         if (skill_json) {
@@ -158,30 +175,21 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
     } else if (strcmp(action, "delete_skill") == 0) {
         cJSON_AddStringToObject(result_obj, "action", "delete_skill");
         cJSON_AddStringToObject(result_obj, "target", target);
-        
         context_set_loaded_skills(ctx, NULL);
         cJSON_AddStringToObject(result_obj, "status", "success");
-        
     } else {
         cJSON_AddStringToObject(result_obj, "error", "Unknown action type");
     }
-    
     return result_obj;
 }
 
-// ... (existing parse_and_execute function) ...
-
-// Parses LLM response and executes actions
-// Returns true if any action was executed
 static bool parse_and_execute(const char* response, AgentContext* ctx) {
     char* json_str = extract_act_json(response);
     if (!json_str) return false;
     
     LOG_P("Extracted Act JSON: %s", json_str);
-    
     cJSON* root = cJSON_Parse(json_str);
     free(json_str);
-    
     if (!root) {
         LOG_P("Failed to parse Act JSON.");
         return false;
@@ -190,11 +198,9 @@ static bool parse_and_execute(const char* response, AgentContext* ctx) {
     cJSON* results_arr = cJSON_CreateArray();
     bool has_action = false;
     
-    // Iterate Act1 to Act5
     for (int i = 1; i <= 5; i++) {
         char key[10];
         snprintf(key, sizeof(key), "Act%d", i);
-        
         cJSON* act = cJSON_GetObjectItem(root, key);
         if (!act) continue;
         
@@ -204,7 +210,6 @@ static bool parse_and_execute(const char* response, AgentContext* ctx) {
         
         if (action && target && cJSON_IsString(action) && cJSON_IsString(target)) {
             has_action = true;
-            // LOG_U shows all Act requests at USER level
             char* args_str = args ? cJSON_PrintUnformatted(args) : strdup("[]");
             LOG_U("Act Request: %s -> %s | Args: %s", action->valuestring, target->valuestring, args_str);
             if (args_str) free(args_str);
@@ -213,20 +218,45 @@ static bool parse_and_execute(const char* response, AgentContext* ctx) {
             cJSON_AddItemToArray(results_arr, result);
         }
     }
-    
     cJSON_Delete(root);
     
     if (has_action) {
         char* results_str = cJSON_PrintUnformatted(results_arr);
         context_set_tool_result(ctx, results_str);
-        context_add_react_step(ctx, REACT_OBSERVE, "Action(s) executed. See <tool_result>.");
+        context_add_react_step(ctx, REACT_OBSERVE, "Action(s) executed. See <act_result>.");
         free(results_str);
     }
-    
     cJSON_Delete(results_arr);
     return has_action;
 }
 
+// --- Thread Pool Worker ---
+
+static void llm_task_worker(void* arg) {
+    LLMTaskArgs* args = (LLMTaskArgs*)arg;
+    
+    LLMMessage msg = { .role = ROLE_USER, .content = args->prompt }; 
+    LLMRequest req = {
+        .messages = &msg,
+        .message_count = 1,
+        .model = args->model_id,
+        .temperature = 0.1f 
+    };
+
+    // Blocking Call
+    LLMResponse* resp = llm_chat(&req);
+    
+    // Notify Main Thread
+    if (write(args->pipe_fd, &resp, sizeof(LLMResponse*)) != sizeof(LLMResponse*)) {
+        LOG_E("Failed to write LLM response to pipe");
+        if (resp) llm_free_response(resp);
+    }
+
+    // Cleanup Args
+    free(args->prompt);
+    free(args->model_id);
+    free(args);
+}
 
 // --- Agent Lifecycle ---
 
@@ -235,54 +265,56 @@ Agent* agent_init(const char* model_id) {
     if (!agent) return NULL;
 
     agent->context = context_init();
-    
-    // Default max_steps
     agent->config.max_steps = 5;
+    agent->current_step = 0;
+    agent->state = AGENT_STATE_IDLE;
     
-    // Override max_steps from .env if available
+    // Thread Pool (4 threads)
+    agent->pool = thread_pool_create(4, 10);
+    if (!agent->pool) {
+        LOG_E("Failed to create thread pool");
+        free(agent);
+        return NULL;
+    }
+
+    // Pipe
+    if (pipe(agent->notify_pipe) != 0) {
+        LOG_E("Failed to create notify pipe");
+        thread_pool_destroy(agent->pool, 0);
+        free(agent);
+        return NULL;
+    }
+    
+    // Set pipe to non-blocking
+    int flags = fcntl(agent->notify_pipe[0], F_GETFL, 0);
+    fcntl(agent->notify_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    
+    // ... (Same Config Logic as before) ...
     const char* env_steps = getenv("ACHAI_MAX_STEPS");
     if (env_steps) {
         int val = atoi(env_steps);
         if (val > 0) agent->config.max_steps = val;
     }
 
-    // Load ACHAI_WORKSPACE into environment variable for tools to use
-    // Note: Since load_dotenv() is called in main.c, ACHAI_WORKSPACE and ACHAI_SKILLS_DIR
-    // are already set if present in .env. We just need to check if they are missing
-    // and maybe set defaults if necessary (though env_loader handles .env loading).
-    
-    // For now, we assume if they are in .env, they are already in env.
-    // If not, we could set defaults here if we wanted to enforce a default workspace.
-    // But tools usually handle null envs or we set defaults in env_loader logic or here.
-    
-    // Let's just trust getenv() in tools.
-    // The previous code manually read .env again to setenv.
-    // Now load_dotenv() in main.c does that.
-    
-    // However, if ACHAI_SKILLS_DIR is not set, we might want a fallback.
-    // But agent_init used to check getenv and fallback.
-    // The previous code:
-    // if (!getenv("ACHAI_SKILLS_DIR")) setenv(..., "skills", 1);
-    // Let's keep that logic for robustness if not in .env
-    
     if (!getenv("ACHAI_SKILLS_DIR")) {
         setenv("ACHAI_SKILLS_DIR", "skills", 1);
     }
 
     agent->config.model_id = model_id ? strdup(model_id) : NULL;
 
-    // 1. System Prompt
+    // ... (System Prompt, Skills, Tools initialization same as before) ...
     const char* sys_prompt = 
         "你是 Achai 智能体，严格按照 Think->Act->Observe 循环执行。\n"
         "\n"
         "上下文分为多个功能区域，每块区域用途如下：\n"
         "0. sys：系统提示词\n"
-        "1. skill_list：技能说明，所有技能的概要列表\n"
-        "2. skill：技能详细说明与使用逻辑，也就是可选择加载的上下文。你可以自主选择将 skill 加载到这里。\n"
-        "3. tool_list：所有可用工具的描述，包含工具名称、功能、参数和调用格式\n"
-        "4. react：历史思考与执行过程，多轮内容使用 --- 分隔\n"
-        "5. tool_result：上一次工具调用返回的结果\n"
-        "6. chat：用户与你的对话记录\n"
+        "1. chat：用户与你的对话记录\n"
+        "2. task：当前任务分解与进度状态。如果是初次接收任务，请在这里将用户需求拆解为子任务列表；如果是后续循环，请更新任务完成情况。\n"
+        "3. skill_list：技能说明，所有技能的概要列表\n"
+        "4. skill：技能详细说明与使用逻辑，也就是可选择加载的上下文。你可以自主选择将 skill 加载到这里。\n"
+        "5. tool_list：所有可用工具的描述，包含工具名称、功能、参数和调用格式\n"
+        "6. act_result：上一次Act执行返回的结果（包括工具调用或技能加载的结果）\n"
+        "7. react：历史思考与执行过程，多轮内容使用 --- 分隔\n"
         "\n"
         "技能使用指南 (Skill Scripts Usage):"
         "当加载某个技能后，你可以直接调用该技能目录下包含的脚本文件来执行复杂任务。系统已预置环境变量 $ACHAI_SKILLS_DIR 指向技能根目录。"
@@ -292,6 +324,9 @@ Agent* agent_init(const char* model_id) {
         "- 执行前请确保已通过 load_skill 加载了对应的技能（虽然脚本物理存在，但逻辑上应先加载上下文）。"
         "\n"
         "你需要严格按照以下格式返回结果(注意冒号使用英文冒号:)：\n"
+        "Task: \n"
+        "- [ ] 1. 拆解后的子任务1\n"
+        "- [x] 2. 已完成的任务2 (Markdown 格式)\n"
         "Think: 下一步该怎么做的思考，内容为字符串。\n"
         "Act: 你需要采取的行动，内容为标准JSON，一次最多允许出现5个Act（Act1 ~ Act5），不可超出数量限制。\n"
         "一共有三个可选动作：补充skill，删除skill，调用tool。\n"
@@ -308,26 +343,23 @@ Agent* agent_init(const char* model_id) {
         "  \"Act5\":{}\n"
         "}\n"
         "Observe: 你分析得出的结论，内容为字符串。\n"
-        "Finished: 是否得到可完成任务的结果，已得到将结束任务，未得到将继续任务。填True/False。请仔细思考，你是不是真的要继续任务，继续任务并不能与用户进行交互而只是得到上一轮调用的工具的结果，所以，当你不用任何Act的时候就可以填True了。对于一些简单的，可以直接回答的非任务型对话，直接填True不需要进入循环\n"
+        "Finished: 是否完成全部task。填True/False。对于一些简单的，可以直接回答的非任务型对话，直接填True不需要进入循环\n"
         "Answer: 当Finished为True时，此处填写对用户的最终回复内容。";
     
     context_set_system_prompt(agent->context, sys_prompt);
     
-    // 2. Real Skill List Loading
     const char* skills_dir = getenv("ACHAI_SKILLS_DIR");
-    if (!skills_dir) skills_dir = "skills"; // Fallback to relative "skills"
+    if (!skills_dir) skills_dir = "skills";
 
     char* skill_list = skills_get_json_list(skills_dir);
     if (skill_list) {
         context_set_skill_list(agent->context, skill_list);
         free(skill_list);
     } else {
-        // Fallback or empty
         context_set_skill_list(agent->context, "[]");
     }
     
-    // 3. Real Tool List Loading
-    tools_init(); // Initialize registry
+    tools_init();
     char* tool_list = tools_get_descriptions();
     if (tool_list) {
         context_set_tool_list(agent->context, tool_list);
@@ -339,118 +371,166 @@ Agent* agent_init(const char* model_id) {
     return agent;
 }
 
-
 void agent_free(Agent* agent) {
     if (!agent) return;
+    
+    if (agent->pool) thread_pool_destroy(agent->pool, 0);
+    if (agent->notify_pipe[0] != -1) {
+        close(agent->notify_pipe[0]);
+        close(agent->notify_pipe[1]);
+    }
+    
     context_free(agent->context);
     if (agent->config.model_id) free(agent->config.model_id);
     free(agent);
 }
 
-// --- Main Loop ---
+// --- Async State Machine ---
 
-char* agent_run(Agent* agent, const char* user_input) {
-    if (!agent || !user_input) return NULL;
+static void agent_step(Agent* agent) {
+    if (agent->current_step >= agent->config.max_steps) {
+        LOG_P("Max steps reached.");
+        // Should we notify main loop that we are done?
+        // But we don't have a final answer from LLM yet. 
+        // We just stop.
+        // For simplicity, let's treat it as finished without answer.
+        // Or we could create a fake LLMResponse "Max steps reached".
+        agent->state = AGENT_STATE_FINISHED;
+        // In real async, we should probably notify main loop via callback or just leave it.
+        // But main loop won't know unless we write to pipe?
+        // Let's assume the user will see "Thinking..." forever if we don't do something.
+        // But here we are just submitting a task.
+        return;
+    }
 
-    LOG_P("Starting ReAct Loop for: %s", user_input);
+    agent->current_step++;
+    LOG_P("--- Step %d ---", agent->current_step);
 
-    // 0. Add User Input to Chat History
-    context_add_chat_message(agent->context, "用户", user_input);
+    context_set_step_info(agent->context, agent->current_step, agent->config.max_steps);
+    char* prompt = context_to_prompt(agent->context);
     
-    int steps = 0;
+    if (!prompt) {
+        LOG_E("Failed to generate prompt");
+        agent->state = AGENT_STATE_IDLE; // Reset
+        return;
+    }
+
+    LOG_D("Full Prompt:\n%s", prompt);
+    LOG_P("Thinking... (Async)");
+
+    // Create Task
+    LLMTaskArgs* args = malloc(sizeof(LLMTaskArgs));
+    args->prompt = prompt; // Transferred ownership
+    args->model_id = agent->config.model_id ? strdup(agent->config.model_id) : NULL;
+    args->pipe_fd = agent->notify_pipe[1];
+
+    thread_pool_add(agent->pool, llm_task_worker, args);
+    agent->state = AGENT_STATE_THINKING;
+}
+
+int agent_handle_input(Agent* agent, const char* role, const char* input) {
+    if (!agent || !input) return -1;
+    
+    if (agent->state == AGENT_STATE_THINKING) {
+        LOG_W("Agent is busy thinking. Ignoring input.");
+        return -1;
+    }
+
+    const char* role_str = role ? role : "User";
+    LOG_P("Starting ReAct Loop for [%s]: %s", role_str, input);
+
+    context_clear_react_history(agent->context);
+    context_set_tool_result(agent->context, NULL);
+    context_set_task_status(agent->context, NULL);
+    context_add_chat_message(agent->context, role_str, input);
+
+    agent->current_step = 0;
+    agent_step(agent);
+    
+    return 0;
+}
+
+char* agent_handle_completion(Agent* agent) {
+    if (agent->state != AGENT_STATE_THINKING) return NULL;
+
+    LLMResponse* resp = NULL;
+    ssize_t n = read(agent->notify_pipe[0], &resp, sizeof(LLMResponse*));
+    
+    if (n != sizeof(LLMResponse*) || !resp) {
+        LOG_E("Failed to read LLM response from pipe");
+        agent->state = AGENT_STATE_IDLE;
+        return strdup("System Error: LLM response failed.");
+    }
+
+    if (!resp->content) {
+        LOG_E("LLM returned no content.");
+        llm_free_response(resp);
+        agent->state = AGENT_STATE_IDLE;
+        return strdup("System Error: LLM returned empty.");
+    }
+
+    LOG_P("[LLM Output]\n%s", resp->content);
+
+    // Process Response (Task, Think, Act)
+    char* new_task_status = extract_task_block(resp->content);
+    if (new_task_status) {
+        LOG_P("Updating Task Status:\n%s", new_task_status);
+        context_set_task_status(agent->context, new_task_status);
+        
+        char* task_log = malloc(strlen("Task: \n") + strlen(new_task_status) + 1);
+        sprintf(task_log, "Task: \n%s", new_task_status);
+        context_add_react_step(agent->context, REACT_TASK, task_log);
+        free(task_log);
+        free(new_task_status);
+    }
+
+    char* think_start = strstr(resp->content, "Think:");
+    if (think_start) {
+        context_add_react_step(agent->context, REACT_THINK, think_start);
+    } else {
+        if (!new_task_status) {
+             context_add_react_step(agent->context, REACT_THINK, resp->content);
+        }
+    }
+
+    bool executed = parse_and_execute(resp->content, agent->context);
     char* final_answer = NULL;
 
-    while (steps < agent->config.max_steps) {
-        steps++;
-        LOG_P("--- Step %d ---", steps);
-
-        // Update context with step info
-        context_set_step_info(agent->context, steps, agent->config.max_steps);
-
-        // 1. Context Construction
-        char* prompt = context_to_prompt(agent->context);
-        if (!prompt) {
-            fprintf(stderr, "Error: Failed to generate prompt.\n");
-            break;
-        }
-        
-        // Log the full prompt in debug mode
-        LOG_D("Full Prompt:\n%s", prompt);
-
-        // 2. Think (LLM Call)
-        LOG_P("Thinking...");
-        LLMMessage msg = { .role = ROLE_USER, .content = prompt }; 
-        LLMRequest req = {
-            .messages = &msg,
-            .message_count = 1,
-            .model = agent->config.model_id,
-            .temperature = 0.1f 
-        };
-
-        LLMResponse* resp = llm_chat(&req);
-        free(prompt); 
-
-        if (!resp || !resp->content) {
-            LOG_E("LLM returned no content.");
-            if (resp) llm_free_response(resp);
-            break;
-        }
-
-        // Only log raw LLM output at Process level or higher
-        LOG_P("[LLM Output]\n%s", resp->content);
-
-        // Add Raw Output to ReAct History (Assuming model outputs Think and Act together)
-        // Note: In strict ReAct, we might want to split them. 
-        // For now, we store the whole turn as "Think" or "Act" depending on content is tricky.
-        // Let's store the raw content as REACT_THINK for the history log, 
-        // because the prompt generator handles labels.
-        // BUT wait, our context_to_prompt adds labels "Think:", "Act:". 
-        // If the model output ALREADY contains "Think:", we shouldn't double add.
-        // The prompt generator currently adds "Think: ". 
-        // If the model output is "Think: ... Act: ...", then we get "Think: Think: ...".
-        // FIX: Let's store it as REACT_THINK, but we might need to adjust context_to_prompt 
-        // or just let it be verbose for now. 
-        // Better: Store it as a generic step.
-        context_add_react_step(agent->context, REACT_THINK, resp->content);
-
-        // 3. Parse & Act
-        bool executed = parse_and_execute(resp->content, agent->context);
-        
-        // 4. Check Finished status
-        if (extract_finished_status(resp->content)) {
-            LOG_P("Task Finished (True).");
-            
-            // Extract final answer
-            char* ans = extract_answer(resp->content);
-            if (ans) {
-                final_answer = ans;
-                // Answer is returned to main loop for printing
-            } else {
-                final_answer = strdup(resp->content);
-            }
-            
-            llm_free_response(resp); // Don't forget to free
-            break;
-        }
-
-        if (executed) {
-            // Loop continues
-        } else {
+    if (extract_finished_status(resp->content)) {
+        LOG_P("Task Finished (True).");
+        char* ans = extract_answer(resp->content);
+        final_answer = ans ? ans : strdup(resp->content);
+        agent->state = AGENT_STATE_IDLE;
+    } else {
+        if (!executed) {
             LOG_P("No action, continuing loop...");
         }
-        
-        llm_free_response(resp);
+        // Continue loop
+        agent_step(agent);
     }
 
-    if (steps >= agent->config.max_steps) {
-        LOG_P("Max steps reached.");
-        final_answer = strdup("Max steps reached.");
-    }
+    llm_free_response(resp);
     
-    // Add AI response to Chat History
+    // Check max steps if we just looped and failed to submit new task?
+    // agent_step checks max_steps.
+    if (agent->state == AGENT_STATE_FINISHED) {
+        agent->state = AGENT_STATE_IDLE;
+        if (!final_answer) final_answer = strdup("Max steps reached.");
+    }
+
     if (final_answer) {
         context_add_chat_message(agent->context, "AI", final_answer);
     }
-    
+
     return final_answer;
+}
+
+int agent_get_notify_fd(Agent* agent) {
+    return agent->notify_pipe[0];
+}
+
+// Deprecated synchronous run
+char* agent_run(Agent* agent, const char* role, const char* input) {
+    LOG_W("agent_run is deprecated. Use agent_handle_input instead.");
+    return NULL;
 }

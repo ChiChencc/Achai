@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include "MQTTClient.h"
 #include "mqtt_client.h"
 #include "../utils/logger.h"
@@ -14,6 +15,7 @@
 
 static MQTTClient g_client;
 static bool g_connected = false;
+static time_t g_last_reconnect_time = 0;
 // static mqtt_message_callback_t g_callback = NULL; // 不再使用简单的回调
 
 // 配置存储
@@ -29,6 +31,9 @@ static void conn_lost(void *context, char *cause) {
 }
 
 static int msg_arrived(void *context, char *topicName, int topicLen, MQTTClient_message *message) {
+    // 记录完整接收日志 (Debug Level)
+    LOG_D("[MQTT RX] Topic: %s, Payload: %.*s", topicName, message->payloadlen, (char*)message->payload);
+
     // 收到消息，转发给 IPC 管道
     if (message->payloadlen > 0) {
         IPCMessage msg;
@@ -132,6 +137,9 @@ void mqtt_disconnect(void) {
 int mqtt_publish(const char* topic, const char* payload, int qos) {
     if (!g_connected) return -1;
 
+    // 记录完整发送日志 (Debug Level)
+    LOG_D("[MQTT TX] Topic: %s, Payload: %s", topic, payload);
+
     MQTTClient_message pubmsg = MQTTClient_message_initializer;
     pubmsg.payload = (void*)payload;
     pubmsg.payloadlen = (int)strlen(payload);
@@ -175,3 +183,28 @@ void mqtt_set_callback(mqtt_message_callback_t cb) {
 bool mqtt_is_connected(void) {
     return g_connected;
 }
+
+int mqtt_check_reconnect(void) {
+    if (g_connected) return 0;
+    
+    time_t now = time(NULL);
+    // 重连间隔：5秒
+    if (now - g_last_reconnect_time < 5) {
+        return 0;
+    }
+    
+    g_last_reconnect_time = now;
+    LOG_I("[MQTT] Connection lost. Attempting to reconnect...");
+    
+    // 如果已经初始化过，可以直接 connect
+    // 注意：mqtt_connect_broker() 内部会检查 g_connected
+    
+    if (mqtt_connect_broker() == 0) {
+        LOG_I("[MQTT] Reconnected successfully.");
+        return 1;
+    } else {
+        LOG_E("[MQTT] Reconnection failed.");
+        return 0;
+    }
+}
+

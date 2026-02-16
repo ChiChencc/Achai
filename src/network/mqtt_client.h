@@ -71,4 +71,13 @@ void mqtt_set_callback(mqtt_message_callback_t cb);
  */
 bool mqtt_is_connected(void);
 
+/**
+ * @brief 检查连接状态并尝试重连
+ * 
+ * 如果连接断开且距离上次重连超过一定时间（如 5 秒），则尝试重连。
+ * 
+ * @return int 1: 重连成功; 0: 无需重连或重连失败
+ */
+int mqtt_check_reconnect(void);
+
 #endif // MQTT_CLIENT_H
