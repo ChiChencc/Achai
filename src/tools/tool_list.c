@@ -4,6 +4,7 @@
 char* tool_run_shell(cJSON* args);
 char* tool_timer(cJSON* args);
 char* tool_alarm(cJSON* args);
+char* tool_load_history(cJSON* args);
 
 // Register all available tools
 void tools_register_all(void) {
@@ -31,6 +32,10 @@ void tools_register_all(void) {
         tool_alarm
     );
     
-    // Add future tools here:
-    // tools_register("write_file", "Write to file", "[\"path\", \"content\"]", tool_write_file);
+    tools_register(
+        "load_history", 
+        "Search chat history for relevant information", 
+        "[\"query\"]", 
+        tool_load_history
+    );
 }

@@ -30,6 +30,10 @@ static char* build_payload_json(const LLMRequest* request) {
     // 1. Model
     if (request->model) {
         cJSON_AddStringToObject(root, "model", request->model);
+    } else {
+        // Fallback to default model if not specified
+        const char* default_model = g_volcengine_models[0];
+        cJSON_AddStringToObject(root, "model", default_model);
     }
 
     // 2. Messages

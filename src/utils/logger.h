@@ -72,5 +72,8 @@ void logger_log_json(int level, const char* file, int line, const char* title, c
 
 // Legacy alias compatibility
 #define LOG_I LOG_P 
+#define LOG_INFO LOG_I
+#define LOG_WARN LOG_W
+#define LOG_ERROR LOG_E
 
 #endif // UTILS_LOGGER_H

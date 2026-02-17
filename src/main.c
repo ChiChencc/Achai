@@ -11,6 +11,7 @@
 #include "utils/logger.h"
 #include "utils/env_loader.h"
 #include "utils/bootstrap.h"
+#include "core/memory.h"
 
 int main(int argc, char* argv[]) {
     // 1. 加载环境变量 (必须最先执行)
@@ -24,6 +25,19 @@ int main(int argc, char* argv[]) {
 
     // 初始化日志
     logger_init();
+
+    // 初始化 Memory
+    const char* db_path = getenv("ACHAI_DB_PATH");
+    if (!db_path) db_path = "achai.db";
+    
+    const char* emb_model = getenv("ACHAI_EMBEDDING_MODEL");
+    if (!emb_model) emb_model = "models/all-MiniLM-L6-v2.gguf"; // Default model
+
+    if (memory_init(db_path, emb_model) != 0) {
+        LOG_WARN("Memory init failed. History features disabled.");
+    } else {
+        LOG_INFO("Memory initialized.");
+    }
 
     // 初始化 IPC (管道)
     if (ipc_init() != 0) {
@@ -232,6 +246,7 @@ int main(int argc, char* argv[]) {
 
     scheduler_cleanup();
     agent_free(agent);
+    memory_cleanup();
     logger_cleanup(); // Close log file
     return 0;
 }

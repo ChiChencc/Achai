@@ -7,6 +7,7 @@
 #include <errno.h>
 #include "agent.h"
 #include "context.h"
+#include "memory.h"
 #include "../skill/skills.h"
 #include "../tools/tools.h"
 #include "../network/llm_client.h"
@@ -444,6 +445,9 @@ int agent_handle_input(Agent* agent, const char* role, const char* input) {
     context_set_tool_result(agent->context, NULL);
     context_set_task_status(agent->context, NULL);
     context_add_chat_message(agent->context, role_str, input);
+    
+    // Append to JSON history immediately
+    memory_append_chat(role_str, input);
 
     agent->current_step = 0;
     agent_step(agent);
@@ -521,6 +525,75 @@ char* agent_handle_completion(Agent* agent) {
 
     if (final_answer) {
         context_add_chat_message(agent->context, "AI", final_answer);
+
+        // JSON History: Append new turn
+        // The user input was already added in agent_handle_input, but we need to capture it?
+        // Actually agent_handle_input added it to context. 
+        // We should append to JSON file when they are added to context or here?
+        // Better to append here to ensure we only save completed turns? 
+        // OR append user input when received, and AI answer when generated.
+        
+        // Let's find the last user input.
+        // Traverse context->chat_history to find the last USER message.
+        // This is a bit inefficient but safe.
+        ChatMessage* last_user = NULL;
+        ChatMessage* curr = agent->context->chat_history;
+        while(curr) {
+            if (strcmp(curr->role, "User") == 0 || strcmp(curr->role, "user") == 0) {
+                last_user = curr;
+            }
+            curr = curr->next;
+        }
+        
+        // Wait, agent_handle_input added the message.
+        // We can just append the AI answer here.
+        // BUT, if we restart between User Input and AI Answer, we might have a dangling user input in JSON?
+        // That's acceptable.
+        
+        // Let's modify agent_handle_input to append User message.
+        // And here we append AI message.
+        
+        memory_append_chat("AI", final_answer);
+        
+        // Check for archiving (Threshold, Keep, Overlap)
+        // Default: Threshold=25, Keep=5, Overlap=5
+        int threshold = 25;
+        int keep = 5;
+        int overlap = 5;
+
+        const char* env_threshold = getenv("ACHAI_MEMORY_ARCHIVE_THRESHOLD");
+        if (env_threshold) threshold = atoi(env_threshold);
+
+        const char* env_keep = getenv("ACHAI_MEMORY_ARCHIVE_KEEP");
+        if (env_keep) keep = atoi(env_keep);
+
+        const char* env_overlap = getenv("ACHAI_MEMORY_ARCHIVE_OVERLAP");
+        if (env_overlap) overlap = atoi(env_overlap);
+
+        if (memory_check_and_archive(threshold, keep, overlap)) {
+            // If archived, we should probably clear/reload context?
+            // Or just leave context as is? 
+            // If we don't clear context, it will keep growing until max steps?
+            // ReAct agent usually clears context on new task? 
+            // No, chat_history persists.
+            
+            // If we archived old messages from JSON, we should also remove them from memory context
+            // to keep them in sync.
+            // Reload context from JSON (which now has only `keep` messages)
+            
+            context_clear_chat_history(agent->context);
+            int count = 0;
+            MemoryMessage* msgs = memory_load_recent_chat(keep, &count);
+            if (msgs) {
+                for(int i=0; i<count; i++) {
+                    context_add_chat_message(agent->context, msgs[i].role, msgs[i].content);
+                    free(msgs[i].role);
+                    free(msgs[i].content);
+                }
+                free(msgs);
+            }
+            LOG_INFO("Context refreshed after archiving (keep=%d).", keep);
+        }
     }
 
     return final_answer;
