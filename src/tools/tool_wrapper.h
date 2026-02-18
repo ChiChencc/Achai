@@ -12,7 +12,7 @@
 // Define a tool function
 // Usage: DEFINE_TOOL(my_tool_name) { ... }
 #define DEFINE_TOOL(name) \
-    char* tool_##name(cJSON* args)
+    char* tool_##name(cJSON* args, void* user_data)
 
 // --- Argument Parsing Macros ---
 

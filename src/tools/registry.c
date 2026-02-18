@@ -4,25 +4,55 @@
 #include "tools.h"
 #include "utils/cJSON.h"
 
-#define MAX_TOOLS 10
-
-static Tool tool_registry[MAX_TOOLS];
+static Tool* tool_registry = NULL;
 static int tool_count = 0;
+static int tool_capacity = 0;
 
 void tools_init(void) {
+    // If already initialized, clear it first
+    if (tool_registry) {
+        tools_cleanup();
+    }
     tool_count = 0;
-    // Register all tools via static list
+    tool_capacity = 0;
+    tool_registry = NULL;
+    
+    // Register all tools
     tools_register_all();
 }
 
-void tools_register(const char* name, const char* desc, const char* args_desc, tool_func_t func) {
-    if (tool_count >= MAX_TOOLS) return;
+void tools_cleanup(void) {
+    if (tool_registry) {
+        for (int i = 0; i < tool_count; i++) {
+            if (tool_registry[i].name) free(tool_registry[i].name);
+            if (tool_registry[i].description) free(tool_registry[i].description);
+            if (tool_registry[i].args_json) free(tool_registry[i].args_json);
+        }
+        free(tool_registry);
+        tool_registry = NULL;
+    }
+    tool_count = 0;
+    tool_capacity = 0;
+}
+
+void tools_register(const char* name, const char* desc, const char* args_desc, tool_func_t func, void* user_data) {
+    if (tool_count >= tool_capacity) {
+        int new_capacity = (tool_capacity == 0) ? 10 : tool_capacity * 2;
+        Tool* new_registry = realloc(tool_registry, new_capacity * sizeof(Tool));
+        if (!new_registry) {
+            fprintf(stderr, "Error: Failed to expand tool registry.\n");
+            return;
+        }
+        tool_registry = new_registry;
+        tool_capacity = new_capacity;
+    }
     
     Tool* t = &tool_registry[tool_count++];
     t->name = strdup(name);
     t->description = strdup(desc);
     t->args_json = strdup(args_desc);
     t->func = func;
+    t->user_data = user_data;
 }
 
 Tool* tools_find(const char* name) {

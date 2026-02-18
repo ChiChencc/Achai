@@ -12,6 +12,7 @@
 #include "utils/env_loader.h"
 #include "utils/bootstrap.h"
 #include "core/memory.h"
+#include "mcp/manager.h"
 
 int main(int argc, char* argv[]) {
     // 1. 加载环境变量 (必须最先执行)
@@ -25,6 +26,11 @@ int main(int argc, char* argv[]) {
 
     // 初始化日志
     logger_init();
+
+    // 初始化 MCP
+    const char* mcp_config = getenv("ACHAI_MCP_CONFIG");
+    if (!mcp_config) mcp_config = "mcp_config.json";
+    mcp_manager_init(mcp_config);
 
     // 初始化 Memory
     const char* db_env = getenv("ACHAI_DB_PATH");
@@ -259,6 +265,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    mcp_manager_cleanup();
     scheduler_cleanup();
     agent_free(agent);
     memory_cleanup();

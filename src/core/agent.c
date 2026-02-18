@@ -147,7 +147,7 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
         
         if (tool) {
             LOG_I("Invoking tool: %s", target);
-            output = tool->func(args);
+            output = tool->func(args, tool->user_data);
         } else {
             char err_buf[256];
             snprintf(err_buf, sizeof(err_buf), "Error: Unknown tool '%s'", target);
