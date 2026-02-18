@@ -124,3 +124,56 @@ target_link_libraries(test_mqtt PRIVATE
 
 # Register test
 add_test(NAME integration_mqtt COMMAND test_mqtt)
+
+# --- Manual RAG Test ---
+
+add_executable(test_rag_manual
+    test_rag_manual.c
+    ${CMAKE_SOURCE_DIR}/src/core/memory.c
+    ${CMAKE_SOURCE_DIR}/src/local_llm/embedding.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/sqlite3.c
+    ${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c
+    ${CMAKE_SOURCE_DIR}/src/utils/cJSON.c
+    ${CMAKE_SOURCE_DIR}/src/utils/logger.c
+    ${CMAKE_SOURCE_DIR}/src/utils/sds.c
+    ${CMAKE_SOURCE_DIR}/src/utils/thread_pool.c
+    ${CMAKE_SOURCE_DIR}/src/network/llm_client.c
+    ${CMAKE_SOURCE_DIR}/src/network/model_driver/model_driver_volcengine.c
+)
+
+target_include_directories(test_rag_manual PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/include
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/include
+    ${CURL_INCLUDE_DIRS}
+)
+
+# Apply same properties as main executable for sqlite-vec
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_NEON"
+    )
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_AVX -mavx"
+    )
+else()
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE"
+    )
+endif()
+
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/core/memory.c PROPERTIES COMPILE_FLAGS "-DSQLITE_CORE")
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/utils/sqlite3.c PROPERTIES COMPILE_FLAGS "-w")
+
+target_link_libraries(test_rag_manual PRIVATE
+    m
+    pthread
+    ${CURL_LIBRARIES}
+    llama
+    dl
+)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_link_libraries(test_rag_manual PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()

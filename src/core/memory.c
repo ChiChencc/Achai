@@ -15,8 +15,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../utils/thread_pool.h"
+#include <pthread.h>
+
 static sqlite3* db = NULL;
 static int embedding_dim = 0;
+static thread_pool_t* g_archiver_pool = NULL;
+static pthread_mutex_t g_embedding_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct {
+    MemoryMessage* messages;
+    int count;
+} ArchiveJob;
 
 const char* PROMPT_ARCHIVE_TEMPLATE = 
     "Analyze the following conversation history.\n"
@@ -39,6 +49,14 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
     }
     embedding_dim = embedding_get_dim();
     LOG_INFO("Embedding model initialized with dim: %d", embedding_dim);
+
+    // Initialize async archiver
+    g_archiver_pool = thread_pool_create(1, 10);
+    if (!g_archiver_pool) {
+        LOG_ERROR("Failed to create memory archiver thread pool");
+        return -1;
+    }
+    LOG_INFO("Memory archiver thread pool created.");
 
     int rc = sqlite3_open(db_path, &db);
     if (rc) {
@@ -193,6 +211,10 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
 }
 
 void memory_cleanup() {
+    if (g_archiver_pool) {
+        thread_pool_destroy(g_archiver_pool, 0); // Graceful shutdown
+        g_archiver_pool = NULL;
+    }
     if (db) {
         sqlite3_close(db);
         db = NULL;
@@ -359,7 +381,11 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
     if (is_important) {
         float* embedding = (float*)malloc(embedding_dim * sizeof(float));
         if (embedding) {
-            if (embedding_get(summary, embedding, embedding_dim) == 0) {
+            pthread_mutex_lock(&g_embedding_mutex);
+            int ret = embedding_get(summary, embedding, embedding_dim);
+            pthread_mutex_unlock(&g_embedding_mutex);
+
+            if (ret == 0) {
                 // Insert into vec_archives
                 const char* sql_vec = "INSERT INTO vec_archives (rowid, embedding) VALUES (?, ?)";
                 if (sqlite3_prepare_v2(db, sql_vec, -1, &stmt, NULL) == SQLITE_OK) {
@@ -397,7 +423,11 @@ char* memory_search_history(const char* query, int limit) {
     float* embedding = (float*)malloc(embedding_dim * sizeof(float));
     if (!embedding) return NULL;
     
-    if (embedding_get(query, embedding, embedding_dim) != 0) {
+    pthread_mutex_lock(&g_embedding_mutex);
+    int ret = embedding_get(query, embedding, embedding_dim);
+    pthread_mutex_unlock(&g_embedding_mutex);
+
+    if (ret != 0) {
         free(embedding);
         return NULL;
     }
@@ -575,7 +605,9 @@ MemoryMessage* memory_load_recent_chat(int limit, int* count_out) {
         fclose(f);
         return NULL;
     }
-    fread(content, 1, length, f);
+    if (fread(content, 1, length, f) != length) {
+        // Handle read error or partial read
+    }
     content[length] = '\0';
     fclose(f);
     
@@ -632,7 +664,9 @@ void memory_append_chat(const char* role, const char* content) {
         if (length > 0) {
             char* buf = (char*)malloc(length + 1);
             if (buf) {
-                fread(buf, 1, length, f);
+                if (fread(buf, 1, length, f) != length) {
+                    // Handle error
+                }
                 buf[length] = '\0';
                 root = cJSON_Parse(buf);
                 free(buf);
@@ -664,6 +698,23 @@ void memory_append_chat(const char* role, const char* content) {
     cJSON_Delete(root);
 }
 
+static void memory_archive_worker(void* arg) {
+    ArchiveJob* job = (ArchiveJob*)arg;
+    if (!job) return;
+    
+    LOG_INFO("Async archive worker started for %d messages.", job->count);
+    memory_archive_chat(job->messages, job->count);
+    
+    // Cleanup job data (deep copied strings)
+    for (int i = 0; i < job->count; i++) {
+        if (job->messages[i].role) free(job->messages[i].role);
+        if (job->messages[i].content) free(job->messages[i].content);
+    }
+    if (job->messages) free(job->messages);
+    free(job);
+    LOG_INFO("Async archive worker finished.");
+}
+
 int memory_check_and_archive(int threshold, int keep, int overlap) {
     char* path = get_history_file_path();
     
@@ -679,7 +730,9 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
     
     char* buf = (char*)malloc(length + 1);
     if (!buf) { fclose(f); return 0; }
-    fread(buf, 1, length, f);
+    if (fread(buf, 1, length, f) != length) {
+        // Handle error
+    }
     buf[length] = '\0';
     fclose(f);
     
@@ -708,20 +761,47 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
 
     LOG_INFO("Archiving %d messages (including %d overlap), keeping %d messages.", to_archive_count, overlap, keep);
 
-    // Archive (including overlap)
+    // Archive (including overlap) - ASYNC
     if (to_archive_count > 0) {
-        MemoryMessage* msgs = (MemoryMessage*)calloc(to_archive_count, sizeof(MemoryMessage));
-        for (int i = 0; i < to_archive_count; i++) {
-            cJSON* item = cJSON_GetArrayItem(root, i);
-            cJSON* role = cJSON_GetObjectItem(item, "role");
-            cJSON* content_json = cJSON_GetObjectItem(item, "content");
-            if (role) msgs[i].role = role->valuestring; // Pointer reference only
-            if (content_json) msgs[i].content = content_json->valuestring;
+        ArchiveJob* job = (ArchiveJob*)malloc(sizeof(ArchiveJob));
+        if (job) {
+            job->count = to_archive_count;
+            job->messages = (MemoryMessage*)calloc(to_archive_count, sizeof(MemoryMessage));
+            
+            // Deep copy strings for async worker
+            for (int i = 0; i < to_archive_count; i++) {
+                cJSON* item = cJSON_GetArrayItem(root, i);
+                cJSON* role = cJSON_GetObjectItem(item, "role");
+                cJSON* content_json = cJSON_GetObjectItem(item, "content");
+                
+                if (role && role->valuestring) {
+                    job->messages[i].role = strdup(role->valuestring);
+                } else {
+                    job->messages[i].role = strdup("");
+                }
+                
+                if (content_json && content_json->valuestring) {
+                    job->messages[i].content = strdup(content_json->valuestring);
+                } else {
+                    job->messages[i].content = strdup("");
+                }
+            }
+            
+            if (thread_pool_add(g_archiver_pool, memory_archive_worker, job) != 0) {
+                LOG_ERROR("Failed to submit archive job to thread pool");
+                // Cleanup on failure
+                for (int i = 0; i < job->count; i++) {
+                    if (job->messages[i].role) free(job->messages[i].role);
+                    if (job->messages[i].content) free(job->messages[i].content);
+                }
+                free(job->messages);
+                free(job);
+            } else {
+                LOG_INFO("Archive job submitted to thread pool.");
+            }
+        } else {
+            LOG_ERROR("Failed to allocate memory for ArchiveJob");
         }
-        
-        memory_archive_chat(msgs, to_archive_count);
-        free(msgs);
-        // Note: we don't free strings inside msgs because they point to cJSON data
     }
     
     // Create new array with kept items (skipping only to_remove_count)

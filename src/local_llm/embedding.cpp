@@ -38,6 +38,7 @@ extern "C" int embedding_init(const char* model_path) {
     llama_context_params ctx_params = llama_context_default_params();
     ctx_params.embeddings = true; // Enable embeddings
     ctx_params.n_ctx = 2048; // Sufficient context for embeddings
+    ctx_params.pooling_type = LLAMA_POOLING_TYPE_CLS; // Use CLS pooling for BERT/BGE models
 
     g_ctx = llama_init_from_model(g_model, ctx_params);
     if (!g_ctx) {
@@ -81,17 +82,11 @@ extern "C" int embedding_get(const char* text, float* embedding, int dim) {
     int n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), NULL, 0, true, false);
     if (n_tokens < 0) {
         n_tokens = -n_tokens;
-    } else {
-        // Should not happen with n_max_tokens=0, but handle just in case
     }
     
     std::vector<llama_token> tokens(n_tokens);
     // Second pass: tokenize
     int check = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), n_tokens, true, false);
-    if (check < 0) {
-        fprintf(stderr, "Tokenization failed\n");
-        return -1;
-    }
     
     // Create batch
     llama_batch batch = llama_batch_init(n_tokens, 0, 1);
@@ -100,24 +95,19 @@ extern "C" int embedding_get(const char* text, float* embedding, int dim) {
         batch.pos[i] = i;
         batch.n_seq_id[i] = 1;
         batch.seq_id[i][0] = 0;
-        // For embeddings, llama.cpp may require logits for all tokens
-        // This avoids "embeddings required but some input tokens were not marked as outputs -> overriding"
-        batch.logits[i] = true;
+        batch.logits[i] = true; // Request embeddings
     }
     batch.n_tokens = n_tokens;
 
     // Use llama_encode instead of llama_decode for embeddings.
-    // llama_encode processes the batch without using KV cache, which is suitable for embeddings.
-    // This avoids "decode: cannot decode batches with this context (calling encode() instead)"
     if (llama_encode(g_ctx, batch) != 0) {
         fprintf(stderr, "Encode failed\n");
         llama_batch_free(batch);
         return -1;
     }
 
-    // Get embedding from the last token
-    // Note: This is a simple strategy. Better models use mean pooling or specific CLS tokens.
-    float* emb = llama_get_embeddings_ith(g_ctx, n_tokens - 1);
+    // Get embedding from the sequence 0 (pooled)
+    float* emb = llama_get_embeddings_seq(g_ctx, 0);
     
     if (emb) {
         // Normalize
