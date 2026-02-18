@@ -30,6 +30,14 @@ int memory_archive_chat(const MemoryMessage* messages, int count);
 // 格式: [{"content": "...", "distance": 0.123}, ...]
 char* memory_search_history(const char* query, int limit);
 
+// 获取 KV 记忆 (精确匹配)
+// 返回: Value 字符串 (需调用者 free) 或 NULL
+char* memory_get_kv(const char* key);
+
+// 搜索 KV 记忆 (模糊匹配 Key 或 Value)
+// 返回: JSON 对象字符串 {"key1": "val1", ...} (需调用者 free)
+char* memory_search_kv(const char* pattern);
+
 // --- JSON History Management ---
 
 // 加载最近的聊天记录 (从 JSON 文件)

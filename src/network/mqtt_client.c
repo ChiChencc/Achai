@@ -26,11 +26,14 @@ static char* g_client_id = NULL;
 // --- Callbacks ---
 
 static void conn_lost(void *context, char *cause) {
+    (void)context;
     g_connected = false;
     LOG_E("[MQTT] Connection lost: %s", cause);
 }
 
 static int msg_arrived(void *context, char *topicName, int topicLen, MQTTClient_message *message) {
+    (void)context;
+    (void)topicLen;
     // 记录完整接收日志 (Debug Level)
     LOG_D("[MQTT RX] Topic: %s, Payload: %.*s", topicName, message->payloadlen, (char*)message->payload);
 
@@ -58,6 +61,8 @@ static int msg_arrived(void *context, char *topicName, int topicLen, MQTTClient_
 }
 
 static void delivery_complete(void *context, MQTTClient_deliveryToken dt) {
+    (void)context;
+    (void)dt;
     // LOG_D("[MQTT] Delivery complete for token %d", dt);
 }
 

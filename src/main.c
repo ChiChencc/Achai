@@ -27,8 +27,23 @@ int main(int argc, char* argv[]) {
     logger_init();
 
     // 初始化 Memory
-    const char* db_path = getenv("ACHAI_DB_PATH");
-    if (!db_path) db_path = "achai.db";
+    const char* db_env = getenv("ACHAI_DB_PATH");
+    char db_path[1024];
+
+    if (db_env) {
+        // 检查是否是目录（不以 .db 结尾）
+        size_t len = strlen(db_env);
+        if (len < 3 || strcmp(db_env + len - 3, ".db") != 0) {
+            // 是目录，拼接默认文件名
+            snprintf(db_path, sizeof(db_path), "%s/%s", db_env, "achai.db");
+        } else {
+            // 是文件路径，直接使用
+            strncpy(db_path, db_env, sizeof(db_path) - 1);
+            db_path[sizeof(db_path) - 1] = '\0';
+        }
+    } else {
+        strcpy(db_path, "achai.db");
+    }
     
     const char* emb_model = getenv("ACHAI_EMBEDDING_MODEL");
     if (!emb_model) emb_model = "models/all-MiniLM-L6-v2.gguf"; // Default model

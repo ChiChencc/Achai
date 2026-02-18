@@ -75,5 +75,6 @@ void logger_log_json(int level, const char* file, int line, const char* title, c
 #define LOG_INFO LOG_I
 #define LOG_WARN LOG_W
 #define LOG_ERROR LOG_E
+#define LOG_DEBUG LOG_D
 
 #endif // UTILS_LOGGER_H

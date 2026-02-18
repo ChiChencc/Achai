@@ -304,8 +304,32 @@ Agent* agent_init(const char* model_id) {
 
     agent->config.model_id = model_id ? strdup(model_id) : NULL;
 
-    // ... (System Prompt, Skills, Tools initialization same as before) ...
-    const char* sys_prompt = 
+    // Load System Prompt from file or fallback to default
+    char* sys_prompt = NULL;
+    const char* sys_prompt_path = getenv("ACHAI_SYSTEM_PROMPT_PATH");
+    
+    if (sys_prompt_path) {
+        FILE* f = fopen(sys_prompt_path, "r");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long length = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (length > 0) {
+                sys_prompt = malloc(length + 1);
+                if (sys_prompt) {
+                    fread(sys_prompt, 1, length, f);
+                    sys_prompt[length] = '\0';
+                }
+            }
+            fclose(f);
+        } else {
+            LOG_E("Failed to open system prompt file: %s", sys_prompt_path);
+        }
+    }
+
+    if (!sys_prompt) {
+        LOG_W("Using hardcoded default system prompt.");
+        const char* default_prompt = 
         "你是 Achai 智能体，严格按照 Think->Act->Observe 循环执行。\n"
         "\n"
         "上下文分为多个功能区域，每块区域用途如下：\n"
@@ -347,8 +371,11 @@ Agent* agent_init(const char* model_id) {
         "Observe: 你分析得出的结论，内容为字符串。\n"
         "Finished: 是否完成全部task。填True/False。对于一些简单的，可以直接回答的非任务型对话，直接填True不需要进入循环\n"
         "Answer: 当Finished为True时，此处填写对用户的最终回复内容。";
+        sys_prompt = strdup(default_prompt);
+    }
     
     context_set_system_prompt(agent->context, sys_prompt);
+    free(sys_prompt);
     
     const char* skills_dir = getenv("ACHAI_SKILLS_DIR");
     if (!skills_dir) skills_dir = "skills";
@@ -408,6 +435,24 @@ static void agent_step(Agent* agent) {
     agent->current_step++;
     LOG_P("--- Step %d ---", agent->current_step);
 
+    // Reload chat history from JSON to ensure latest state
+    int limit = 10;
+    const char* env_limit = getenv("ACHAI_CHAT_HISTORY_LIMIT");
+    if (env_limit) limit = atoi(env_limit);
+
+    context_clear_chat_history(agent->context);
+    int count = 0;
+    MemoryMessage* msgs = memory_load_recent_chat(limit, &count);
+    if (msgs) {
+        for(int i=0; i<count; i++) {
+            context_add_chat_message(agent->context, msgs[i].role, msgs[i].content);
+            free(msgs[i].role);
+            free(msgs[i].content);
+        }
+        free(msgs);
+    }
+    LOG_D("Reloaded %d messages from history (limit=%d)", count, limit);
+
     context_set_step_info(agent->context, agent->current_step, agent->config.max_steps);
     char* prompt = context_to_prompt(agent->context);
     
@@ -444,7 +489,6 @@ int agent_handle_input(Agent* agent, const char* role, const char* input) {
     context_clear_react_history(agent->context);
     context_set_tool_result(agent->context, NULL);
     context_set_task_status(agent->context, NULL);
-    context_add_chat_message(agent->context, role_str, input);
     
     // Append to JSON history immediately
     memory_append_chat(role_str, input);
@@ -524,75 +568,23 @@ char* agent_handle_completion(Agent* agent) {
     }
 
     if (final_answer) {
-        context_add_chat_message(agent->context, "AI", final_answer);
-
-        // JSON History: Append new turn
-        // The user input was already added in agent_handle_input, but we need to capture it?
-        // Actually agent_handle_input added it to context. 
-        // We should append to JSON file when they are added to context or here?
-        // Better to append here to ensure we only save completed turns? 
-        // OR append user input when received, and AI answer when generated.
-        
-        // Let's find the last user input.
-        // Traverse context->chat_history to find the last USER message.
-        // This is a bit inefficient but safe.
-        ChatMessage* last_user = NULL;
-        ChatMessage* curr = agent->context->chat_history;
-        while(curr) {
-            if (strcmp(curr->role, "User") == 0 || strcmp(curr->role, "user") == 0) {
-                last_user = curr;
-            }
-            curr = curr->next;
-        }
-        
-        // Wait, agent_handle_input added the message.
-        // We can just append the AI answer here.
-        // BUT, if we restart between User Input and AI Answer, we might have a dangling user input in JSON?
-        // That's acceptable.
-        
-        // Let's modify agent_handle_input to append User message.
-        // And here we append AI message.
-        
+        // Append AI answer to JSON history
         memory_append_chat("AI", final_answer);
         
         // Check for archiving (Threshold, Keep, Overlap)
-        // Default: Threshold=25, Keep=5, Overlap=5
+        // Default: Threshold=25, Context=5
         int threshold = 25;
-        int keep = 5;
-        int overlap = 5;
+        int context_size = 5;
 
         const char* env_threshold = getenv("ACHAI_MEMORY_ARCHIVE_THRESHOLD");
         if (env_threshold) threshold = atoi(env_threshold);
 
-        const char* env_keep = getenv("ACHAI_MEMORY_ARCHIVE_KEEP");
-        if (env_keep) keep = atoi(env_keep);
+        const char* env_context = getenv("ACHAI_MEMORY_ARCHIVE_CONTEXT");
+        if (env_context) context_size = atoi(env_context);
 
-        const char* env_overlap = getenv("ACHAI_MEMORY_ARCHIVE_OVERLAP");
-        if (env_overlap) overlap = atoi(env_overlap);
-
-        if (memory_check_and_archive(threshold, keep, overlap)) {
-            // If archived, we should probably clear/reload context?
-            // Or just leave context as is? 
-            // If we don't clear context, it will keep growing until max steps?
-            // ReAct agent usually clears context on new task? 
-            // No, chat_history persists.
-            
-            // If we archived old messages from JSON, we should also remove them from memory context
-            // to keep them in sync.
-            // Reload context from JSON (which now has only `keep` messages)
-            
-            context_clear_chat_history(agent->context);
-            int count = 0;
-            MemoryMessage* msgs = memory_load_recent_chat(keep, &count);
-            if (msgs) {
-                for(int i=0; i<count; i++) {
-                    context_add_chat_message(agent->context, msgs[i].role, msgs[i].content);
-                    free(msgs[i].role);
-                    free(msgs[i].content);
-                }
-                free(msgs);
-            }
-            LOG_INFO("Context refreshed after archiving (keep=%d).", keep);
+        // Keep and Overlap both use context_size
+        if (memory_check_and_archive(threshold, context_size, context_size)) {
+            LOG_INFO("Chat history archived and trimmed.");
         }
     }
 
@@ -605,6 +597,9 @@ int agent_get_notify_fd(Agent* agent) {
 
 // Deprecated synchronous run
 char* agent_run(Agent* agent, const char* role, const char* input) {
+    (void)agent;
+    (void)role;
+    (void)input;
     LOG_W("agent_run is deprecated. Use agent_handle_input instead.");
     return NULL;
 }

@@ -11,9 +11,17 @@ static llama_model* g_model = nullptr;
 static llama_context* g_ctx = nullptr;
 static int g_n_embd = 0;
 
+static void custom_log_callback(enum ggml_log_level level, const char * text, void * user_data) {
+    // Only print errors
+    if (level >= GGML_LOG_LEVEL_ERROR) {
+        fprintf(stderr, "%s", text);
+    }
+}
+
 extern "C" int embedding_init(const char* model_path) {
     if (g_model) return 0; // Already initialized
 
+    llama_log_set(custom_log_callback, NULL);
     llama_backend_init();
 
     llama_model_params model_params = llama_model_default_params();

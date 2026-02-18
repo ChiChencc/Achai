@@ -21,11 +21,13 @@ static int embedding_dim = 0;
 const char* PROMPT_ARCHIVE_TEMPLATE = 
     "Analyze the following conversation history.\n"
     "1. Summarize the key points.\n"
-    "2. Determine if it contains valuable information (technical details, decisions, user preferences) worth remembering long-term, or if it's just casual chit-chat.\n"
+    "2. Determine if it contains valuable information (technical details, decisions, user preferences) worth remembering long-term.\n"
+    "3. Extract key information into a flat JSON object (Key-Value pairs) if any. Keys should be concise and standard (e.g., 'user_name', 'project_goal').\n"
     "Return JSON only (no markdown, no code blocks):\n"
     "{\n"
     "  \"summary\": \"string\",\n"
-    "  \"is_important\": boolean\n"
+    "  \"is_important\": boolean,\n"
+    "  \"extracted_info\": {\"key1\": \"value1\", \"key2\": \"value2\"}\n"
     "}\n"
     "\n"
     "Conversation:\n%s";
@@ -43,6 +45,7 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
         LOG_ERROR("Can't open database: %s", sqlite3_errmsg(db));
         return -1;
     }
+    LOG_INFO("Database opened successfully at: %s", db_path);
 
     // Load sqlite-vec extension
     // In static build, we call sqlite3_vec_init directly
@@ -151,6 +154,23 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
         sqlite3_free(errMsg);
         return -1;
     }
+    LOG_DEBUG("Table 'archives' ensured.");
+
+    // KV Memory table
+    const char* create_kv = 
+        "CREATE TABLE IF NOT EXISTS memory_kv ("
+        "key TEXT PRIMARY KEY,"
+        "value TEXT,"
+        "updated_at DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ");";
+
+    rc = sqlite3_exec(db, create_kv, 0, 0, &errMsg);
+    if (rc != SQLITE_OK) {
+        LOG_ERROR("SQL error (memory_kv): %s", errMsg);
+        sqlite3_free(errMsg);
+        return -1;
+    }
+    LOG_DEBUG("Table 'memory_kv' ensured.");
     
     // Vector table
     // Note: vec0 takes dimension as parameter? e.g. float[768]
@@ -167,6 +187,7 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
         // Note: this might fail if vec extension is not loaded correctly.
         return -1;
     }
+    LOG_DEBUG("Table 'vec_archives' ensured with dim %d.", embedding_dim);
 
     return 0;
 }
@@ -233,7 +254,7 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
     // memory_archive_chat uses LLM for summarization. 
     // If request->model is NULL, driver now falls back.
     
-    LOG_INFO("Requesting summary from LLM...");
+    LOG_INFO("Requesting summary from LLM for %d messages...", count);
     LLMResponse* resp = llm_chat(&req);
     free(prompt);
     
@@ -241,7 +262,7 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
     int is_important = 0;
     
     if (resp && resp->content) {
-        LOG_INFO("LLM Response: %s", resp->content);
+        LOG_DEBUG("LLM Summary Response: %.100s...", resp->content);
         char* json_str = clean_json(resp->content);
         cJSON* json = cJSON_Parse(json_str);
         if (json) {
@@ -253,11 +274,52 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
             if (imp_item && cJSON_IsBool(imp_item)) {
                 is_important = cJSON_IsTrue(imp_item);
             }
+
+            // Extract and store KV pairs
+            cJSON* kv_obj = cJSON_GetObjectItem(json, "extracted_info");
+            if (kv_obj && cJSON_IsObject(kv_obj)) {
+                int kv_count = 0;
+                sqlite3_stmt* kv_stmt;
+                const char* kv_sql = "INSERT OR REPLACE INTO memory_kv (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)";
+                if (sqlite3_prepare_v2(db, kv_sql, -1, &kv_stmt, NULL) == SQLITE_OK) {
+                    cJSON* child = kv_obj->child;
+                    while (child) {
+                        if (child->string) {
+                            char* val_str = NULL;
+                            if (cJSON_IsString(child)) {
+                                val_str = strdup(child->valuestring);
+                            } else {
+                                val_str = cJSON_PrintUnformatted(child);
+                            }
+                            
+                            if (val_str) {
+                                sqlite3_bind_text(kv_stmt, 1, child->string, -1, SQLITE_STATIC);
+                                sqlite3_bind_text(kv_stmt, 2, val_str, -1, SQLITE_STATIC);
+                                if (sqlite3_step(kv_stmt) != SQLITE_DONE) {
+                                    LOG_ERROR("Failed to insert KV memory key=%s: %s", child->string, sqlite3_errmsg(db));
+                                } else {
+                                    kv_count++;
+                                }
+                                sqlite3_reset(kv_stmt);
+                                free(val_str);
+                            }
+                        }
+                        child = child->next;
+                    }
+                    sqlite3_finalize(kv_stmt);
+                    LOG_INFO("Extracted %d KV pairs from chat.", kv_count);
+                } else {
+                    LOG_ERROR("Failed to prepare KV insert statement: %s", sqlite3_errmsg(db));
+                }
+            }
+
             cJSON_Delete(json);
+        } else {
+            LOG_WARN("Failed to parse LLM summary JSON");
         }
         llm_free_response(resp);
     } else {
-        LOG_ERROR("LLM failed to summarize");
+        LOG_ERROR("LLM failed to summarize (no response)");
         // Fallback: use first 100 chars as summary, mark as not important
         summary = strdup("Summary generation failed.");
     }
@@ -291,6 +353,7 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
     sqlite3_finalize(stmt);
     
     LOG_INFO("Archived chat (id=%lld). Important: %d", rowid, is_important);
+    LOG_DEBUG("Archive content length: %zu, Summary length: %zu", strlen(conversation), strlen(summary));
     
     // 3. Vectorize if important
     if (is_important) {
@@ -306,6 +369,8 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
                     
                     if (sqlite3_step(stmt) != SQLITE_DONE) {
                         LOG_ERROR("Insert vec failed: %s", sqlite3_errmsg(db));
+                    } else {
+                        LOG_DEBUG("Vector embedding inserted for archive %lld", rowid);
                     }
                     sqlite3_finalize(stmt);
                 } else {
@@ -315,6 +380,8 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
                 LOG_ERROR("Failed to generate embedding");
             }
             free(embedding);
+        } else {
+            LOG_ERROR("Failed to allocate memory for embedding");
         }
     }
     
@@ -338,6 +405,8 @@ char* memory_search_history(const char* query, int limit) {
     // 2. Search
     // Note: vec_distance_cosine might need specific syntax depending on sqlite-vec version
     // Usually: vec_distance_cosine(embedding, ?)
+    LOG_DEBUG("Searching memory for query: '%s', limit: %d", query, limit);
+
     const char* sql_search = 
         "SELECT a.content, vec_distance_cosine(v.embedding, ?) as distance "
         "FROM vec_archives v "
@@ -356,8 +425,10 @@ char* memory_search_history(const char* query, int limit) {
     sqlite3_bind_int(stmt, 2, limit);
     
     cJSON* results = cJSON_CreateArray();
+    int count = 0;
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
+        count++;
         const char* content = (const char*)sqlite3_column_text(stmt, 0);
         double distance = sqlite3_column_double(stmt, 1);
         
@@ -367,6 +438,8 @@ char* memory_search_history(const char* query, int limit) {
         cJSON_AddItemToArray(results, item);
     }
     
+    LOG_INFO("Memory search found %d results.", count);
+
     sqlite3_finalize(stmt);
     free(embedding);
     
@@ -375,40 +448,99 @@ char* memory_search_history(const char* query, int limit) {
     return json_str;
 }
 
+char* memory_get_kv(const char* key) {
+    if (!db || !key) return NULL;
+    
+    sqlite3_stmt* stmt;
+    const char* sql = "SELECT value FROM memory_kv WHERE key = ?";
+    
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        LOG_ERROR("Prepare KV get failed: %s", sqlite3_errmsg(db));
+        return NULL;
+    }
+    
+    sqlite3_bind_text(stmt, 1, key, -1, SQLITE_STATIC);
+    
+    char* result = NULL;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char* val = (const char*)sqlite3_column_text(stmt, 0);
+        if (val) result = strdup(val);
+    }
+    
+    if (result) {
+        LOG_DEBUG("KV Get '%s' -> Found (%.20s...)", key, result);
+    } else {
+        LOG_DEBUG("KV Get '%s' -> Not Found", key);
+    }
+
+    sqlite3_finalize(stmt);
+    return result;
+}
+
+char* memory_search_kv(const char* pattern) {
+    if (!db || !pattern) return NULL;
+    
+    sqlite3_stmt* stmt;
+    // Search both key and value
+    const char* sql = "SELECT key, value FROM memory_kv WHERE key LIKE ? OR value LIKE ? LIMIT 10";
+    
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        LOG_ERROR("Prepare KV search failed: %s", sqlite3_errmsg(db));
+        return NULL;
+    }
+    
+    char like_pattern[256];
+    snprintf(like_pattern, sizeof(like_pattern), "%%%s%%", pattern);
+    
+    sqlite3_bind_text(stmt, 1, like_pattern, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 2, like_pattern, -1, SQLITE_STATIC);
+    
+    LOG_DEBUG("Searching KV for pattern: '%s'", pattern);
+
+    cJSON* root = cJSON_CreateObject();
+    int count = 0;
+    
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        count++;
+        const char* k = (const char*)sqlite3_column_text(stmt, 0);
+        const char* v = (const char*)sqlite3_column_text(stmt, 1);
+        if (k && v) {
+            cJSON_AddStringToObject(root, k, v);
+        }
+    }
+    
+    LOG_INFO("KV Search '%s' found %d results.", pattern, count);
+
+    sqlite3_finalize(stmt);
+    
+    char* json_str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return json_str;
+}
+
 // --- JSON History Management ---
 
 static char* get_history_file_path() {
-    // const char* workspace = getenv("ACHAI_WORKSPACE");
-    // if (!workspace) workspace = "workspace";
-    
-    // Ensure directory exists? bootstrap.c does this.
-    
-    // Updated path: database/chat_history.json
-    // We can use relative path or absolute path based on ACHAI_DB_PATH logic?
-    // Or just hardcode relative to project root?
-    // Assuming working directory is project root or build dir?
-    // Let's use relative path "../database/chat_history.json" if running from build/ ?
-    // But bootstrap creates workspace/
-    
-    // Let's use getenv("ACHAI_DB_PATH") directory if possible, or just hardcode "database/chat_history.json"
-    // Since we are running from build/, "database" is at "../database"
-    // But in production, it might be different.
-    
-    // Let's check where the binary runs.
-    // If run from build/, it is ./Achai.
-    // The database folder is at ../database relative to build/.
-    // But wait, the user said "/home/chichen/achai/database".
-    // We should use absolute path if possible or relative to PROJECT_ROOT.
-    
-    // For now, let's use "database/chat_history.json" assuming CWD is project root.
-    // But we usually run from build/.
-    
-    // Better: use ACHAI_DB_PATH's directory.
     const char* db_path = getenv("ACHAI_DB_PATH");
+    
+    // 如果 ACHAI_DB_PATH 是目录（不以 .db 结尾），则拼上默认文件名
     if (db_path) {
-        // Extract directory from db_path
         static char path[1024];
-        strncpy(path, db_path, sizeof(path));
+        strncpy(path, db_path, sizeof(path) - 1);
+        path[sizeof(path) - 1] = '\0';
+        
+        // 检查是否是目录路径（这里简单判断是否以 .db 结尾，如果不是，认为是目录）
+        size_t len = strlen(path);
+        if (len < 3 || strcmp(path + len - 3, ".db") != 0) {
+            // 是目录，追加 /chat_history.json
+            if (path[len-1] != '/') {
+                strcat(path, "/");
+            }
+            strcat(path, "chat_history.json");
+            return path;
+        }
+
+        // 是文件路径，提取目录部分
         char* last_slash = strrchr(path, '/');
         if (last_slash) {
             *(last_slash + 1) = '\0'; // Keep slash
@@ -469,7 +601,17 @@ MemoryMessage* memory_load_recent_chat(int limit, int* count_out) {
         cJSON* content_json = cJSON_GetObjectItem(item, "content");
         
         if (role && role->valuestring) msgs[i].role = strdup(role->valuestring);
-        if (content_json && content_json->valuestring) msgs[i].content = strdup(content_json->valuestring);
+        if (content_json && content_json->valuestring) {
+            // Truncate if too long to avoid context overflow
+            size_t len = strlen(content_json->valuestring);
+            if (len > 4096) { // 4KB limit per message in history
+                msgs[i].content = (char*)malloc(4120);
+                strncpy(msgs[i].content, content_json->valuestring, 4096);
+                strcpy(msgs[i].content + 4096, "\n...(truncated)");
+            } else {
+                msgs[i].content = strdup(content_json->valuestring);
+            }
+        }
     }
     
     cJSON_Delete(root);
@@ -509,11 +651,14 @@ void memory_append_chat(const char* role, const char* content) {
     cJSON_AddStringToObject(item, "content", content);
     cJSON_AddItemToArray(root, item);
     
-    char* json_str = cJSON_PrintUnformatted(root);
+    char* json_str = cJSON_Print(root);
     f = fopen(path, "w");
     if (f) {
         fprintf(f, "%s", json_str);
         fclose(f);
+        LOG_DEBUG("Appended to history: [%s] %.20s...", role, content);
+    } else {
+        LOG_ERROR("Failed to write history file: %s", path);
     }
     free(json_str);
     cJSON_Delete(root);
@@ -561,6 +706,8 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
     // Ensure we don't archive more than we have (though threshold check should prevent this usually)
     if (to_archive_count > total) to_archive_count = total;
 
+    LOG_INFO("Archiving %d messages (including %d overlap), keeping %d messages.", to_archive_count, overlap, keep);
+
     // Archive (including overlap)
     if (to_archive_count > 0) {
         MemoryMessage* msgs = (MemoryMessage*)calloc(to_archive_count, sizeof(MemoryMessage));
@@ -589,7 +736,7 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
     }
     
     // Save
-    char* json_str = cJSON_PrintUnformatted(new_root);
+    char* json_str = cJSON_Print(new_root);
     f = fopen(path, "w");
     if (f) {
         fprintf(f, "%s", json_str);

@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "tools.h"
-#include "../utils/cJSON.h"
+#include "utils/cJSON.h"
 
 #define MAX_TOOLS 10
 

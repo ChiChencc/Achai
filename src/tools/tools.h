@@ -1,7 +1,8 @@
 #ifndef TOOLS_H
 #define TOOLS_H
 
-#include "../utils/cJSON.h"
+#include "utils/cJSON.h"
+#include "tool_wrapper.h"
 
 // Function pointer type for tools
 // args: JSON array of arguments

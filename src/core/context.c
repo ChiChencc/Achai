@@ -209,8 +209,53 @@ sds context_to_prompt(const AgentContext* ctx) {
         while (msg) {
             prompt = sdscat(prompt, msg->role);
             prompt = sdscat(prompt, ": ");
-            prompt = sdscat(prompt, msg->content);
-            prompt = sdscat(prompt, "\n");
+            
+            // Sanitization: Escape "User:" and "AI:" in content to prevent prompt injection
+            char* sanitized = strdup(msg->content);
+            if (sanitized) {
+                // Simple strategy: Replace "User:" with "User_:" and "AI:" with "AI_:"
+                // A more robust way is to replace all newlines with "\n" but that hurts readability.
+                // We only care if they appear at the start of a line.
+                
+                // Since we can't easily do regex replace in C without library, 
+                // we will just replace substrings "User:" -> "User_:" and "AI:" -> "AI_:" globally.
+                // This is safe enough.
+                
+                // Helper to replace substring
+                // Note: sds has sdscatrepr which escapes everything, but we want readability.
+                // Let's manually replace.
+                
+                sds safe_content = sdsempty();
+                char* p = sanitized;
+                char* next_user = strstr(p, "User:");
+                char* next_ai = strstr(p, "AI:");
+                
+                while (*p) {
+                    if (p == next_user) {
+                        safe_content = sdscat(safe_content, "User_:");
+                        p += 5;
+                        next_user = strstr(p, "User:");
+                        // Update next_ai pointer if it was after
+                        if (next_ai && next_ai < p) next_ai = strstr(p, "AI:"); 
+                    } else if (p == next_ai) {
+                        safe_content = sdscat(safe_content, "AI_:");
+                        p += 3;
+                        next_ai = strstr(p, "AI:");
+                        if (next_user && next_user < p) next_user = strstr(p, "User:");
+                    } else {
+                        safe_content = sdscatlen(safe_content, p, 1);
+                        p++;
+                    }
+                }
+                
+                prompt = sdscat(prompt, safe_content);
+                sdsfree(safe_content);
+                free(sanitized);
+            } else {
+                prompt = sdscat(prompt, msg->content);
+            }
+            
+            prompt = sdscat(prompt, "\n\n");
             msg = msg->next;
         }
         prompt = sdscat(prompt, "</chat>\n\n");

@@ -45,7 +45,31 @@ Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时�
     ```
 
 3.  **编译结果**
+### 编译结果
     编译成功后，可执行文件 `Achai` 将生成在 `build/` 目录下。
+
+### 交叉编译 (Cross Compilation)
+
+由于本项目依赖 `libcurl`，交叉编译时需要自行解决 ARM 架构的库依赖。
+
+**推荐方案：在目标设备（如树莓派）上直接编译**
+这是最简单的方式，无需配置复杂的交叉编译环境。
+
+1.  在树莓派上安装依赖：
+    ```bash
+    sudo apt install cmake gcc g++ libcurl4-openssl-dev make
+    ```
+2.  下载并编译项目（同上文“编译步骤”）。
+
+**高级方案：在 x86 主机上交叉编译**
+如果您必须在 PC 上编译，请确保已安装 `gcc-aarch64-linux-gnu` 和 ARM 版本的 `libcurl` 库（通常需要自行编译 libcurl 到 sysroot）。
+```bash
+# 示例：仅当您已配置好 sysroot 环境时使用
+mkdir -p build-arm
+cd build-arm
+cmake -DCMAKE_TOOLCHAIN_FILE=../cmake/arm_toolchain.cmake ..
+make
+```
 
 ### 调试模式 (可选)
 
@@ -55,6 +79,45 @@ Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时�
 cmake -DCMAKE_BUILD_TYPE=Debug ..
 make
 ```
+
+## 🧪 测试 (Testing)
+
+本项目包含单元测试和集成测试，使用 CTest 进行管理。
+
+### 运行所有测试
+
+在 `build` 目录下运行：
+
+```bash
+ctest --output-on-failure
+```
+
+或者：
+
+```bash
+make test
+```
+
+### 运行特定测试
+
+您可以根据测试名称运行特定的测试套件：
+
+```bash
+# 运行单元测试 (Unit Tests)
+ctest -R unit_tests
+
+# 运行网络模块测试 (Network Tests)
+ctest -R network_tests
+
+# 运行 MQTT 集成测试 (Integration Tests - 需要 MQTT Broker)
+ctest -R integration_mqtt
+```
+
+### 测试说明
+
+*   **unit_tests**: 核心逻辑的单元测试，涵盖 Utils, Core, Agent, Skills 等模块。使用 Mock 模拟网络和 LLM 调用，无需外部依赖。
+*   **network_tests**: 网络客户端的逻辑测试，使用 Mock 驱动模拟 LLM 响应。
+*   **integration_mqtt**: MQTT 模块的集成测试。**注意**：此测试需要本地或配置的 MQTT Broker 处于运行状态，否则会失败。
 
 ## ⚙️ 配置说明 (Configuration)
 
@@ -149,9 +212,88 @@ Achai 启动后会自动连接配置的 MQTT Broker。
 ### 4. 目录结构
 
 *   `src/`: 源代码
+*   `tools/`: 工具定义与注册
+    *   `definitions/`: 工具的具体实现代码
+    *   `tool_list.c`: 工具注册列表
 *   `skills/`: 技能定义文件 (Markdown 格式)
 *   `workspace/`: Agent 运行时产生的文件存储位置
 *   `AGENTS.md`: 详细的开发与架构文档
+
+## 🛠️ 如何添加新工具 (How to Add Tools)
+
+Achai 支持扩展自定义工具。工具源代码位于项目根目录的 `tools/` 文件夹下。
+
+### 步骤 1: 创建工具实现文件
+
+在 `tools/definitions/` 目录下创建一个新的 `.c` 文件（例如 `my_tool.c`），并使用 `DEFINE_TOOL` 宏实现工具逻辑。
+
+```c
+#include <stdlib.h>
+#include <stdio.h>
+#include "utils/cJSON.h" 
+#include "tools.h" // 引入基础工具定义
+
+// 使用 DEFINE_TOOL 宏定义工具函数
+// 自动生成函数签名: char* tool_my_add(cJSON* args)
+DEFINE_TOOL(my_add) {
+    // 1. 解析参数 (假设 args 是 [1, 2])
+    // GET_ARG_INT(index, variable_name)
+    GET_ARG_INT(0, num1); 
+    GET_ARG_INT(1, num2);   
+
+    // 2. 执行逻辑
+    // ...
+
+    // 3. 返回结果 (自动处理内存分配)
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "%d + %d = %d", num1, num2, num1 + num2);  
+    
+    RETURN_STRING(buffer);
+}
+```
+
+### 步骤 2: 注册工具
+
+打开 `tools/tool_list.c` 文件，在 `tools_register_all()` 函数中注册您的新工具。
+
+1.  声明外部函数（或者在头文件中声明）：
+    ```c
+    // Forward declaration
+    char* tool_hello_world(cJSON* args);
+    ```
+
+2.  调用 `tools_register`:
+    ```c
+    void tools_register_all(void) {
+        // ... 其他工具 ...
+        
+        // 参数: 名称, 描述, 参数格式(JSON schema 字符串), 函数指针
+        tools_register(
+            "hello_world", 
+            "Say hello to someone", 
+            "[\"name\"]", 
+            tool_hello_world
+        );
+    }
+    ```
+
+### 常用宏说明
+
+*   **DEFINE_TOOL(name)**: 定义工具函数 `tool_name`。
+*   **GET_ARG_STR(idx, var)**: 获取字符串参数，存入 `const char* var`。如果类型不匹配会自动返回错误。
+*   **GET_ARG_INT(idx, var)**: 获取整数参数，存入 `int var`。
+*   **RETURN_STRING(str)**: 返回字符串结果。
+*   **RETURN_INT(val)**: 返回整数结果（自动转字符串）。
+*   **RETURN_ERROR(msg)**: 返回错误信息。
+
+### 步骤 3: 重新编译
+
+```bash
+cd build
+make
+```
+
+重启 Achai 后，Agent 即可感知并使用该工具。
 
 ## 📝 开发手册
 

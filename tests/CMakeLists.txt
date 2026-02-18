@@ -1,0 +1,126 @@
+# Filter out src/main.c and mocked files from source files
+set(TEST_SRC_FILES ${SRC_FILES})
+list(REMOVE_ITEM TEST_SRC_FILES 
+    "${CMAKE_SOURCE_DIR}/src/main.c"
+    "${CMAKE_SOURCE_DIR}/src/network/llm_client.c"
+    "${CMAKE_SOURCE_DIR}/src/network/model_driver/model_driver_volcengine.c"
+    "${CMAKE_SOURCE_DIR}/src/local_llm/embedding.cpp"
+)
+
+# Define unit test executable
+add_executable(unit_tests
+    unit/main_test.c
+    unit/test_sds.c
+    unit/test_cjson.c
+    unit/test_logger.c
+    unit/test_context.c
+    unit/test_memory.c
+    unit/test_agent.c
+    unit/test_skills.c
+    unit/test_tools.c
+    unit/mocks.c
+    ${TEST_SRC_FILES}
+)
+
+# Include directories
+target_include_directories(unit_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/tools
+    ${CMAKE_SOURCE_DIR}/tools
+    ${CMAKE_SOURCE_DIR}/tools/definitions
+    ${CMAKE_SOURCE_DIR}/tests/framework
+    ${CMAKE_SOURCE_DIR}/third_party/paho.mqtt.c/src
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/include
+    ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/ggml/include
+    ${CURL_INCLUDE_DIRS}
+)
+
+# Compile options
+target_compile_options(unit_tests PRIVATE -Wall -Wextra)
+
+# Source file properties for sqlite-vec and sqlite3 (duplicated from root CMakeLists.txt)
+set(SQLITE_VEC_SRC "${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c")
+set(SQLITE3_SRC "${CMAKE_SOURCE_DIR}/src/utils/sqlite3.c")
+set(MEMORY_SRC "${CMAKE_SOURCE_DIR}/src/core/memory.c")
+
+set_source_files_properties(${SQLITE3_SRC} PROPERTIES COMPILE_FLAGS "-w")
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set_source_files_properties(${SQLITE_VEC_SRC}
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_NEON"
+    )
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+    set_source_files_properties(${SQLITE_VEC_SRC}
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_AVX -mavx"
+    )
+else()
+    set_source_files_properties(${SQLITE_VEC_SRC}
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE"
+    )
+endif()
+
+set_source_files_properties(${MEMORY_SRC} PROPERTIES COMPILE_FLAGS "-DSQLITE_CORE")
+
+
+# Link libraries
+target_link_libraries(unit_tests
+    m
+    paho-mqtt3c-static
+    pthread
+    ${CURL_LIBRARIES}
+    llama
+    dl
+)
+
+# Add Sanitizer Link Flags for Debug Build
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_link_libraries(unit_tests PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()
+
+# Register test
+add_test(NAME unit_tests COMMAND unit_tests)
+
+# --- Network Tests ---
+
+add_executable(network_tests
+    unit/test_network.c
+    unit/network_mocks.c
+    ${CMAKE_SOURCE_DIR}/src/network/llm_client.c
+)
+
+target_include_directories(network_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/tests/framework
+    ${CMAKE_SOURCE_DIR}/tests/unit
+)
+
+target_compile_definitions(network_tests PRIVATE sleep=mock_sleep)
+
+target_compile_options(network_tests PRIVATE -Wall -Wextra)
+
+add_test(NAME network_tests COMMAND network_tests)
+
+# --- Integration Tests ---
+
+# test_mqtt: Requires real MQTT Broker
+add_executable(test_mqtt
+    integration/test_mqtt.c
+    ${CMAKE_SOURCE_DIR}/src/network/mqtt_client.c
+    ${CMAKE_SOURCE_DIR}/src/core/ipc.c
+    ${CMAKE_SOURCE_DIR}/src/utils/logger.c
+    ${CMAKE_SOURCE_DIR}/src/utils/cJSON.c
+)
+
+target_include_directories(test_mqtt PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/third_party/paho.mqtt.c/src
+)
+
+target_link_libraries(test_mqtt PRIVATE
+    m
+    paho-mqtt3c-static
+    pthread
+)
+
+# Register test
+add_test(NAME integration_mqtt COMMAND test_mqtt)

@@ -47,15 +47,35 @@ add_subdirectory(third_party/paho.mqtt.c)
 find_package(CURL REQUIRED)
 
 # --- Source Files ---
-# Find all source files in src/
-file(GLOB_RECURSE SRC_FILES "src/*.c" "src/*.cpp")
+# Find all source files in src/ and tools/
+file(GLOB_RECURSE SRC_FILES "src/*.c" "src/*.cpp" "tools/*.c" "tools/*.cpp")
 
 # Exclude test files from main executable to avoid multiple 'main' definitions
 list(REMOVE_ITEM SRC_FILES "${CMAKE_SOURCE_DIR}/src/test_mqtt.c")
 
 # Suppress warnings for sqlite3 and sqlite-vec
 set_source_files_properties(src/utils/sqlite3.c PROPERTIES COMPILE_FLAGS "-w")
-set_source_files_properties(src/utils/sqlite-vec.c PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE")
+
+# 自动检测目标架构并启用对应的 SIMD 加速
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    message(STATUS "sqlite-vec: Enabling NEON optimization for ARM")
+    # 启用 ARM NEON 加速
+    set_source_files_properties(src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_NEON"
+    )
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+    message(STATUS "sqlite-vec: Enabling AVX optimization for x86")
+    # 启用 x86 AVX 加速
+    set_source_files_properties(src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE -DSQLITE_VEC_ENABLE_AVX -mavx"
+    )
+else()
+    # 默认回退（无加速）
+    set_source_files_properties(src/utils/sqlite-vec.c 
+        PROPERTIES COMPILE_FLAGS "-w -DSQLITE_CORE"
+    )
+endif()
+
 set_source_files_properties(src/core/memory.c PROPERTIES COMPILE_FLAGS "-DSQLITE_CORE")
 
 # --- Main Executable: Achai ---
@@ -65,6 +85,9 @@ set_target_properties(Achai PROPERTIES LINKER_LANGUAGE CXX)
 # Include Directories
 target_include_directories(Achai PRIVATE
     src
+    src/tools
+    tools
+    tools/definitions
     ${CURL_INCLUDE_DIRS}
     third_party/paho.mqtt.c/src
     third_party/llama.cpp/include
@@ -89,33 +112,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_link_libraries(Achai PRIVATE -fsanitize=address -fsanitize=undefined)
 endif()
 
-# --- Test Executable: test_mqtt ---
-add_executable(test_mqtt 
-    src/test_mqtt.c 
-    src/network/mqtt_client.c 
-    src/core/ipc.c
-    src/utils/logger.c 
-    src/utils/cJSON.c
-)
-
-target_include_directories(test_mqtt PRIVATE
-    src
-    third_party/paho.mqtt.c/src
-)
-
-# Strict warnings for test code
-target_compile_options(test_mqtt PRIVATE -Wall -Wextra)
-
-target_link_libraries(test_mqtt PRIVATE
-    m
-    paho-mqtt3c-static
-    pthread
-)
-
-# Add Sanitizer Link Flags for Debug Build
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_link_libraries(test_mqtt PRIVATE -fsanitize=address -fsanitize=undefined)
-endif()
+# --- Testing ---
+enable_testing()
+add_subdirectory(tests)
 
 # --- Build Info ---
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
