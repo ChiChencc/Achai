@@ -21,6 +21,9 @@ extern int g_log_level;
 // Init function (checks ACHAI_DEBUG env var)
 void logger_init(void);
 
+// Set log level manually
+void logger_set_level(int level);
+
 // Cleanup function (close file)
 void logger_cleanup(void);
 

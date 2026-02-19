@@ -9,6 +9,7 @@
 typedef enum {
     IPC_MSG_MQTT_TEXT,   // 来自 MQTT 的纯文本消息
     IPC_MSG_MQTT_JSON,   // 来自 MQTT 的 JSON 消息 (预留)
+    IPC_MSG_MCP_EVENT,   // 来自 MCP Server 的事件通知
     IPC_MSG_SYSTEM_EVENT // 系统内部事件 (预留)
 } IPCMsgType;
 

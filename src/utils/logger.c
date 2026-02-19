@@ -50,6 +50,10 @@ void logger_init(void) {
     }
 }
 
+void logger_set_level(int level) {
+    g_log_level = level;
+}
+
 void logger_cleanup(void) {
     if (g_log_fp) {
         fclose(g_log_fp);

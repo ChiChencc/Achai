@@ -296,6 +296,154 @@ make
 
 重启 Achai 后，Agent 即可感知并使用该工具。
 
+## 🔌 如何添加本地 MCP 服务 (How to Add Local MCP Server)
+
+除了内置的 C 语言工具，Achai 还支持通过 **Model Context Protocol (MCP)** 集成外部工具服务。您可以编写 Python、Node.js 等语言的 MCP Server，并通过标准输入输出 (stdio) 与 Achai 通信。
+
+### 步骤 1: 创建 MCP Server 脚本
+
+在项目根目录下创建一个新目录（例如 `MCP_local`），并在其中编写 Server 脚本（例如 `server.py`）。
+
+该脚本需要实现基本的 MCP 协议 JSON-RPC 交互，主要处理以下方法：
+- `initialize`: 初始化握手
+- `tools/list`: 返回工具列表
+- `tools/call`: 执行工具调用
+
+以下是一个 Python 实现示例：
+
+```python
+import sys
+import json
+
+def main():
+    while True:
+        try:
+            # 读取标准输入
+            line = sys.stdin.readline()
+            if not line:
+                break
+            
+            req = json.loads(line)
+            method = req.get("method")
+            req_id = req.get("id")
+            
+            # 1. 处理初始化请求
+            if method == "initialize":
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "serverInfo": {"name": "MyLocalServer", "version": "1.0"}
+                    }
+                }
+                print(json.dumps(resp))
+                sys.stdout.flush()
+                
+            # 2. 处理初始化通知 (无响应)
+            elif method == "notifications/initialized":
+                pass
+                
+            # 3. 返回工具列表
+            elif method == "tools/list":
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "weather_query",
+                                "description": "查询指定地点的天气",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "location": {"type": "string", "description": "城市名称"}
+                                    },
+                                    "required": ["location"]
+                                }
+                            }
+                        ]
+                    }
+                }
+                print(json.dumps(resp))
+                sys.stdout.flush()
+                
+            # 4. 处理工具调用
+            elif method == "tools/call":
+                params = req.get("params", {})
+                name = params.get("name")
+                args = params.get("arguments", {})
+                
+                # 兼容性处理：如果 args 是列表，取第一个元素
+                if isinstance(args, list) and len(args) > 0 and isinstance(args[0], dict):
+                    args = args[0]
+                
+                content = ""
+                if name == "weather_query":
+                    loc = args.get("location", "未知地点")
+                    content = f"{loc} 的天气是：晴朗，25°C"
+                else:
+                    content = f"未知工具: {name}"
+                
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": content}]
+                    }
+                }
+                print(json.dumps(resp))
+                sys.stdout.flush()
+                
+            # 5. 心跳检测
+            elif method == "ping":
+                resp = {"jsonrpc": "2.0", "id": req_id, "result": {}}
+                print(json.dumps(resp))
+                sys.stdout.flush()
+                
+        except json.JSONDecodeError:
+            continue
+        except Exception as e:
+            continue
+
+if __name__ == "__main__":
+    main()
+```
+
+### 步骤 2: 配置 mcp_config.json
+
+在项目根目录下创建或编辑 `mcp_config.json` 文件，注册您的本地 Server。
+
+```json
+{
+    "mcpServers": {
+        "local_mcp": {
+            "command": "python3",
+            "args": ["-u", "server.py"],
+            "cwd": "/absolute/path/to/achai/MCP_local", 
+            "env": {
+                "PYTHONPATH": "/absolute/path/to/achai/MCP_local",
+                "LOG_LEVEL": "INFO"
+            }
+        }
+    }
+}
+```
+
+> **注意**: `cwd` (工作目录) 建议使用绝对路径，确保 Achai 能正确找到脚本位置。`args` 中的 `-u` 参数对于 Python 很重要，它强制标准输出不缓存，保证通信实时性。
+
+### 步骤 3: 启动 Achai
+
+配置完成后，正常启动 Achai：
+
+```bash
+./Achai
+```
+
+Achai 启动时会自动读取 `mcp_config.json`，启动配置的子进程，并加载其中定义的工具（如 `weather_query`）。您可以在对话中直接使用这些工具。
+
+
 ## 📝 开发手册
 
 更多关于项目架构、代码结构和开发规范的详细信息，请参阅 [AGENTS.md](AGENTS.md)。

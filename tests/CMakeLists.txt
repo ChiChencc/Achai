@@ -177,3 +177,26 @@ target_link_libraries(test_rag_manual PRIVATE
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_link_libraries(test_rag_manual PRIVATE -fsanitize=address -fsanitize=undefined)
 endif()
+
+# --- MCP Test ---
+add_executable(test_mcp_manual
+    test_mcp_manual.c
+    ${CMAKE_SOURCE_DIR}/src/mcp/client/http_client.c
+    ${CMAKE_SOURCE_DIR}/src/core/ipc.c
+    ${CMAKE_SOURCE_DIR}/src/utils/logger.c
+    ${CMAKE_SOURCE_DIR}/src/utils/sds.c
+    ${CMAKE_SOURCE_DIR}/src/utils/cJSON.c
+)
+
+target_include_directories(test_mcp_manual PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CURL_INCLUDE_DIRS}
+)
+
+target_link_libraries(test_mcp_manual PRIVATE
+    m
+    pthread
+    ${CURL_LIBRARIES}
+)
+
+add_test(NAME manual_mcp COMMAND test_mcp_manual)

@@ -1,6 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
-#include "mcp/protocol.h"
+#include "mcp/common/protocol.h"
 #include "utils/cJSON.h"
 
 char* mcp_create_request(const char* method, cJSON* params, int id) {
@@ -8,13 +8,6 @@ char* mcp_create_request(const char* method, cJSON* params, int id) {
     cJSON_AddStringToObject(req, "jsonrpc", "2.0");
     cJSON_AddStringToObject(req, "method", method);
     if (params) {
-        // We take ownership of params if it's not duplicated?
-        // No, caller usually passes a newly created object.
-        // But to be safe and consistent with typical C APIs, we can duplicate.
-        // However, usually we want to consume the params.
-        // Let's assume ownership transfer if not const.
-        // But here params is just a pointer.
-        // Let's duplicate to be safe.
         cJSON_AddItemToObject(req, "params", cJSON_Duplicate(params, 1));
     }
     cJSON_AddNumberToObject(req, "id", id);

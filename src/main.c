@@ -12,7 +12,8 @@
 #include "utils/env_loader.h"
 #include "utils/bootstrap.h"
 #include "core/memory.h"
-#include "mcp/manager.h"
+#include "mcp/manager/manager.h"
+#include "tools/tools.h"
 
 int main(int argc, char* argv[]) {
     // 1. 加载环境变量 (必须最先执行)
@@ -26,11 +27,13 @@ int main(int argc, char* argv[]) {
 
     // 初始化日志
     logger_init();
+    
+    // 3. 初始化 Native 工具 (最先注册)
+    tools_init();
 
-    // 初始化 MCP
-    const char* mcp_config = getenv("ACHAI_MCP_CONFIG");
-    if (!mcp_config) mcp_config = "mcp_config.json";
-    mcp_manager_init(mcp_config);
+    // 初始化 MCP (注册 MCP 工具到工具表)
+    // 默认不指定配置文件，让 mcp_manager_init 内部处理环境变量
+    mcp_manager_init();
 
     // 初始化 Memory
     const char* db_env = getenv("ACHAI_DB_PATH");

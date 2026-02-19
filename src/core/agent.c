@@ -396,7 +396,7 @@ Agent* agent_init(const char* model_id) {
         context_set_skill_list(agent->context, "[]");
     }
     
-    tools_init();
+    // tools_init();  // Removed: Already called in main.c. Calling it here clears MCP tools!
     char* tool_list = tools_get_descriptions();
     if (tool_list) {
         context_set_tool_list(agent->context, tool_list);
