@@ -175,6 +175,45 @@ MQTT_TOPIC_OUT=achai/chat/out
 # MQTT_PASSWORD=pass
 ```
 
+### MCP 服务配置 (mcp_config.json)
+
+Achai 支持通过 `mcp_config.json` 文件配置多个 MCP 服务器。支持 **Stdio** (本地进程) 和 **HTTP/SSE** (远程服务) 两种模式。
+
+文件路径优先级：
+1. 环境变量 `ACHAI_MCP_CONFIG` 指定的路径
+2. 当前目录下的 `mcp_config.json`
+3. 父目录或祖父目录下的 `mcp_config.json`
+
+**配置示例：**
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/user/files"],
+      "env": {
+        "NODE_ENV": "production"
+      }
+    },
+    "remote-agent": {
+      "url": "http://localhost:8000/sse",
+      "api_key": "sk-..."
+    }
+  }
+}
+```
+
+**配置字段说明：**
+
+*   **Stdio 模式** (通过命令行启动本地服务):
+    *   `command`: (必填) 可执行命令或脚本路径。
+    *   `args`: (可选) 命令行参数数组。
+    *   `env`: (可选) 环境变量键值对对象。
+*   **HTTP 模式** (连接远程 SSE 服务):
+    *   `url`: (必填) 远程服务的 SSE 端点地址。
+    *   `api_key`: (可选) 用于认证的 Bearer Token。
+
 ## 🚀 使用说明 (Usage)
 
 ### 1. 启动 Agent
@@ -421,7 +460,6 @@ if __name__ == "__main__":
         "local_mcp": {
             "command": "python3",
             "args": ["-u", "server.py"],
-            "cwd": "/absolute/path/to/achai/MCP_local", 
             "env": {
                 "PYTHONPATH": "/absolute/path/to/achai/MCP_local",
                 "LOG_LEVEL": "INFO"
@@ -443,6 +481,37 @@ if __name__ == "__main__":
 
 Achai 启动时会自动读取 `mcp_config.json`，启动配置的子进程，并加载其中定义的工具（如 `weather_query`）。您可以在对话中直接使用这些工具。
 
+## ☁️ 如何连接远程 MCP 服务 (How to Connect Remote MCP Server)
+
+除了本地子进程，Achai 还支持通过 HTTP (SSE - Server-Sent Events) 协议连接远程运行的 MCP 服务器。这对于将重型计算任务卸载到云端或连接共享的 Agent 服务非常有用。
+
+### 步骤 1: 部署远程 MCP Server
+
+远程 Server 需要支持 MCP 的 SSE 传输规范。您可以使用官方 SDK 或兼容框架部署。
+
+例如，一个简单的 Node.js SSE Server 可能运行在 `http://myserver.com:8000/sse`。
+
+### 步骤 2: 配置 mcp_config.json
+
+在 `mcp_config.json` 中添加 `url` 字段即可：
+
+```json
+{
+    "mcpServers": {
+        "remote_math_solver": {
+            "url": "http://192.168.1.100:8000/sse",
+            "api_key": "optional-secret-token"
+        }
+    }
+}
+```
+
+*   `url`: 远程服务的 SSE 端点。Achai 会先连接此端点接收事件，并通过 POST 请求发送指令。
+*   `api_key`: (可选) 如果远程服务需要鉴权，Achai 会将其放入 HTTP 请求头的 `Authorization: Bearer <token>` 中。
+
+### 步骤 3: 启动 Achai
+
+启动后，Achai 会自动尝试连接该 URL。连接成功后，远程 Server 暴露的工具将自动注册到 Achai 的工具列表中。
 
 ## 📝 开发手册
 

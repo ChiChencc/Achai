@@ -48,7 +48,7 @@ find_package(CURL REQUIRED)
 
 # --- Source Files ---
 # Find all source files in src/ and tools/
-file(GLOB_RECURSE SRC_FILES "src/*.c" "src/*.cpp" "tools/*.c" "tools/*.cpp")
+file(GLOB_RECURSE SRC_FILES "src/*.c" "src/*.cpp")
 
 # Exclude test files from main executable to avoid multiple 'main' definitions
 list(REMOVE_ITEM SRC_FILES "${CMAKE_SOURCE_DIR}/src/test_mqtt.c")
@@ -86,8 +86,6 @@ set_target_properties(Achai PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(Achai PRIVATE
     src
     src/tools
-    tools
-    tools/definitions
     ${CURL_INCLUDE_DIRS}
     third_party/paho.mqtt.c/src
     third_party/llama.cpp/include
