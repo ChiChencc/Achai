@@ -32,7 +32,8 @@ cmake-build-*/
 # Ignore runtime data
 /workspace/
 /memory/
-/models/
+/models/*
+!/models/embedding/
 /logs/
 .env
 
