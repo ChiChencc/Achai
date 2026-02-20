@@ -32,8 +32,6 @@ cmake-build-*/
 workspace/
 memory/
 models/
-include/
-skills/
 logs/
 .env
 
