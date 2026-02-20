@@ -27,7 +27,7 @@ cmake-build-*/
 
 # Ignore runtime data
 workspace/
-database/
+memory/
 models/
 include/
 skills/

@@ -53,6 +53,42 @@ static char* extract_text_content(cJSON *result) {
     return NULL;
 }
 
+// --- Connection / Handshake ---
+
+// Perform handshake (initialize + notifications/initialized) with the server
+// Returns 0 on success, -1 on failure
+static int mcp_server_handshake(McpServerContext *ctx) {
+    if (!ctx) return -1;
+    
+    if (ctx->type == MCP_SERVER_TYPE_HTTP) {
+        McpHttpClient *client = (McpHttpClient *)ctx->client;
+        
+        LOG_I("[MCP] Handshaking with %s...", ctx->name);
+
+        // 1. Initialize
+        // Note: Streamable HTTP transport sends messages directly via POST to the endpoint.
+        const char *init_payload = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"achai\",\"version\":\"1.0\"}}}";
+        
+        char *init_resp = mcp_http_client_send_message(client, init_payload);
+        if (init_resp) {
+            free(init_resp);
+            // 2. Initialized Notification
+            char *notif_resp = mcp_http_client_send_message(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            if (notif_resp) free(notif_resp);
+            LOG_I("[MCP] Handshake success: %s", ctx->name);
+            return 0;
+        } else {
+            LOG_E("[MCP] Handshake failed: %s", ctx->name);
+            return -1;
+        }
+    } else if (ctx->type == MCP_SERVER_TYPE_STDIO) {
+        // Stdio initialization is handled once during startup.
+        // We don't support re-handshaking stdio without restarting the process.
+        return 0;
+    }
+    return -1;
+}
+
 // --- Tool Proxy ---
 
 static char* mcp_tool_proxy(cJSON* args, void* user_data) {
@@ -104,6 +140,19 @@ static char* mcp_tool_proxy(cJSON* args, void* user_data) {
         
         // Blocking HTTP POST (Streamable HTTP)
         char *response = mcp_http_client_send_message(client, json_str);
+        
+        // Retry logic for session expiration / network failure
+        if (!response) {
+            LOG_W("[MCP] Request to %s failed, attempting reconnection...", ctx->name);
+            mcp_http_client_reset_session(client);
+            if (mcp_server_handshake(ctx) == 0) {
+                 LOG_I("[MCP] Reconnection successful, retrying tool call...");
+                 response = mcp_http_client_send_message(client, json_str);
+            } else {
+                 LOG_E("[MCP] Reconnection failed.");
+            }
+        }
+        
         free(json_str);
         
         if (!response) {
@@ -177,20 +226,8 @@ static void discover_tools(McpServerContext *ctx) {
     if (ctx->type == MCP_SERVER_TYPE_HTTP) {
         McpHttpClient *client = (McpHttpClient *)ctx->client;
         
-        // 1. Initialize
-        // Note: Streamable HTTP transport sends messages directly via POST to the endpoint.
-        // No need to wait for "endpoint" event anymore.
-        
-        const char *init_payload = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"achai\",\"version\":\"1.0\"}}}";
-        
-        char *init_resp = mcp_http_client_send_message(client, init_payload);
-        if (init_resp) {
-            free(init_resp);
-            // Send initialized notification
-            char *notif_resp = mcp_http_client_send_message(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
-            if (notif_resp) free(notif_resp);
-        } else {
-            LOG_E("[MCP] Failed to initialize %s", ctx->name);
+        // 1. Initialize & Handshake
+        if (mcp_server_handshake(ctx) != 0) {
             return;
         }
 
@@ -243,13 +280,15 @@ static void discover_tools(McpServerContext *ctx) {
     // 3. Register Tools
     if (tools_list) {
         cJSON *tool;
+        int tool_count = 0;
         cJSON_ArrayForEach(tool, tools_list) {
             cJSON *name = cJSON_GetObjectItem(tool, "name");
             cJSON *desc = cJSON_GetObjectItem(tool, "description");
             cJSON *schema = cJSON_GetObjectItem(tool, "inputSchema");
             
             if (cJSON_IsString(name)) {
-                LOG_I("[MCP] Discovered tool: %s (%s)", name->valuestring, ctx->name);
+                // LOG_I("[MCP] Discovered tool: %s (%s)", name->valuestring, ctx->name);
+                printf("[MCP] [%s] %s\n", ctx->name, name->valuestring);
                 
                 ToolProxyData *data = (ToolProxyData*)malloc(sizeof(ToolProxyData));
                 data->server = ctx;
@@ -266,8 +305,10 @@ static void discover_tools(McpServerContext *ctx) {
                 );
                 
                 free(schema_str);
+                tool_count++;
             }
         }
+        LOG_I("[MCP] Discovered %d tools from server: %s", tool_count, ctx->name);
         cJSON_Delete(tools_list);
     }
 }

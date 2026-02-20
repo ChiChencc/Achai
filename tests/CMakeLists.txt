@@ -4,7 +4,7 @@ list(REMOVE_ITEM TEST_SRC_FILES
     "${CMAKE_SOURCE_DIR}/src/main.c"
     "${CMAKE_SOURCE_DIR}/src/network/llm_client.c"
     "${CMAKE_SOURCE_DIR}/src/network/model_driver/model_driver_volcengine.c"
-    "${CMAKE_SOURCE_DIR}/src/local_llm/embedding.cpp"
+    "${CMAKE_SOURCE_DIR}/src/embedding/embedding.cpp"
 )
 
 # Define unit test executable
@@ -130,7 +130,7 @@ add_test(NAME integration_mqtt COMMAND test_mqtt)
 add_executable(test_rag_manual
     test_rag_manual.c
     ${CMAKE_SOURCE_DIR}/src/core/memory.c
-    ${CMAKE_SOURCE_DIR}/src/local_llm/embedding.cpp
+    ${CMAKE_SOURCE_DIR}/src/embedding/embedding.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/sqlite3.c
     ${CMAKE_SOURCE_DIR}/src/utils/sqlite-vec.c
     ${CMAKE_SOURCE_DIR}/src/utils/cJSON.c

@@ -51,9 +51,10 @@ int agent_handle_input(Agent* agent, const char* role, const char* input);
  * @brief Handle LLM response notification (Called from Main Loop)
  * 
  * @param agent Agent instance
- * @return char* Final answer if finished, NULL if continuing or error
+ * @param is_final Output parameter to indicate if the task is finished
+ * @return char* Answer content (caller must free), NULL if continuing or error
  */
-char* agent_handle_completion(Agent* agent);
+char* agent_handle_completion(Agent* agent, bool* is_final);
 
 /**
  * @brief Get the read file descriptor for the notification pipe

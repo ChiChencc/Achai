@@ -507,7 +507,8 @@ int agent_handle_input(Agent* agent, const char* role, const char* input) {
     return 0;
 }
 
-char* agent_handle_completion(Agent* agent) {
+char* agent_handle_completion(Agent* agent, bool* is_final) {
+    if (is_final) *is_final = false;
     if (agent->state != AGENT_STATE_THINKING) return NULL;
 
     LLMResponse* resp = NULL;
@@ -553,11 +554,23 @@ char* agent_handle_completion(Agent* agent) {
     bool executed = parse_and_execute(resp->content, agent->context);
     char* final_answer = NULL;
 
+    // Extract Answer: even if not Finished: True
+    // This allows intermediate answers to be sent to user
+    char* ans = extract_answer(resp->content);
+    if (ans) {
+        // If we found an answer, we treat it as something to report
+        // But we only stop the loop if Finished: True
+        final_answer = ans; 
+    }
+
     if (extract_finished_status(resp->content)) {
         LOG_P("Task Finished (True).");
-        char* ans = extract_answer(resp->content);
-        final_answer = ans ? ans : strdup(resp->content);
+        if (!final_answer) {
+             // Fallback if Finished but no Answer tag (should be rare with good prompt)
+             final_answer = strdup(resp->content);
+        }
         agent->state = AGENT_STATE_IDLE;
+        if (is_final) *is_final = true;
     } else {
         if (!executed) {
             LOG_P("No action, continuing loop...");
@@ -573,26 +586,66 @@ char* agent_handle_completion(Agent* agent) {
     if (agent->state == AGENT_STATE_FINISHED) {
         agent->state = AGENT_STATE_IDLE;
         if (!final_answer) final_answer = strdup("Max steps reached.");
+        if (is_final) *is_final = true;
     }
 
+    // --- Check for duplicate final_answer if state is not IDLE ---
+    // If we are still in loop (state != IDLE), but we have a final_answer (intermediate),
+    // we should return it to be printed/sent.
+    // BUT, if we are finished (state == IDLE), we also return it.
+    // The issue is if we return it now, main.c prints it.
+    // Then next loop runs, and eventually finishes, and might print it again?
+    // Actually, if we return non-NULL, main.c thinks "task done" ??
+    // Wait, main.c logic:
+    // if (response) { ... } -> print
+    // It does NOT check agent->state.
+    
+    // So if we return intermediate answer, main.c will print it.
+    // The agent is still running (AGENT_STATE_THINKING/ACTING).
+    // Main loop will select() again and wait for next pipe message.
+    // So this is fine for "streaming" answers.
+    
+    // However, we need to make sure we don't return the SAME answer twice if the LLM repeats it?
+    // The LLM is stateless between steps unless we feed history.
+    // We feed history. So LLM shouldn't repeat "Answer: xxx" if we don't ask it to.
+    
+    // BUT: If Finished=True, we set state=IDLE.
+    // If Finished=False, we set state=THINKING (via agent_step).
+    
+    // There is a risk: agent_step() sets state=THINKING.
+    // If we return non-NULL here, main.c prints it.
+    // The loop continues.
+    
+    // What if the user sees "Answer: ..." and thinks it's done?
+    // That's UI issue.
+    
+    // Refined Logic:
+    // If we have an answer, we return it.
+    // If we are NOT finished, we continue the loop.
+    
     if (final_answer) {
         // Append AI answer to JSON history
-        memory_append_chat("AI", final_answer);
+        // ONLY if we are truly finished? Or intermediate too?
+        // If we append intermediate answer, it appears in history.
+        // If the task continues, the next prompt will contain this answer.
+        // This might confuse the LLM if it sees "AI: [Answer]" but task not finished.
+        // Usually "Answer" implies completion.
         
-        // Check for archiving (Threshold, Keep, Overlap)
-        // Default: Threshold=25, Context=5
-        int threshold = 25;
-        int context_size = 5;
-
-        const char* env_threshold = getenv("ACHAI_MEMORY_ARCHIVE_THRESHOLD");
-        if (env_threshold) threshold = atoi(env_threshold);
-
-        const char* env_context = getenv("ACHAI_MEMORY_ARCHIVE_CONTEXT");
-        if (env_context) context_size = atoi(env_context);
-
-        // Keep and Overlap both use context_size
-        if (memory_check_and_archive(threshold, context_size, context_size)) {
-            LOG_INFO("Chat history archived and trimmed.");
+        // Let's only append to history if Finished=True.
+        // Intermediate answers are just for user notification.
+        if (agent->state == AGENT_STATE_IDLE) {
+             memory_append_chat("AI", final_answer);
+             
+             // Archive logic...
+            int threshold = 25;
+            int context_size = 5;
+            const char* env_threshold = getenv("ACHAI_MEMORY_ARCHIVE_THRESHOLD");
+            if (env_threshold) threshold = atoi(env_threshold);
+            const char* env_context = getenv("ACHAI_MEMORY_ARCHIVE_CONTEXT");
+            if (env_context) context_size = atoi(env_context);
+            if (memory_check_and_archive(threshold, context_size, context_size)) {
+                LOG_INFO("Chat history archived and trimmed.");
+            }
         }
     }
 

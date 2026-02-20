@@ -1,6 +1,6 @@
 # Achai (AI Agent in C)
 
-Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时环境。它专为嵌入式设备（如树莓派、IoT 网关）设计，支持 ReAct 认知架构、工具调用（Function Calling）、技能动态加载以及 MQTT 远程控制。
+Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时环境。它专为嵌入式设备（如树莓派、IoT 网关）设计，支持 ReAct 认知架构、工具调用（Function Calling）、技能动态加载、本地和远程MCP服务以及 MQTT 远程控制。
 
 ## ✨ 主要特性
 
@@ -156,8 +156,8 @@ ACHAI_MEMORY_ARCHIVE_OVERLAP=5
 # --- Embedding 配置 ---
 # Embedding 模型路径 (GGUF 格式)
 ACHAI_EMBEDDING_MODEL=models/embedding/bge-small-zh-v1.5-f32.gguf
-# 数据库文件路径 (默认: database/achai.db)
-ACHAI_DB_PATH=database/achai.db
+# 数据库文件路径 (默认: memory/achai.db)
+ACHAI_MEMORY_PATH=memory/achai.db
 
 # --- MQTT 配置 (IoT 集成) ---
 # MQTT Broker 地址

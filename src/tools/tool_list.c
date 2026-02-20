@@ -1,4 +1,5 @@
 #include "tools.h"
+#include <stdio.h>
 
 // Forward declarations of tool implementation functions
 char* tool_run_shell(cJSON* args, void* user_data);
@@ -9,9 +10,12 @@ char* tool_alarm(cJSON* args, void* user_data);
 char* tool_load_history(cJSON* args, void* user_data);
 char* tool_my_add(cJSON* args, void* user_data);
 char* tool_query_kv_memory(cJSON* args, void* user_data);
+char* tool_iot_control(cJSON* args, void* user_data);
+char* tool_iot_subscribe(cJSON* args, void* user_data);
 
 // Register all available tools
 void tools_register_all(void) {
+    printf("[TOOL] run_shell\n");
     tools_register(
         "run_shell", 
         "Execute shell command.*Don't use 'echo' to reply to messages.*", 
@@ -20,6 +24,7 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] read_file\n");
     tools_register(
         "read_file", 
         "Read content from a file. Path can be absolute or relative to workspace.", 
@@ -28,6 +33,7 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] write_file\n");
     tools_register(
         "write_file", 
         "Write content to a file. Overwrites if exists. Path can be absolute or relative to workspace.", 
@@ -36,6 +42,7 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] set_timer\n");
     tools_register(
         "set_timer",  
         "Set a countdown timer. Duration supports '1h30m', '90s', etc.", 
@@ -44,6 +51,7 @@ void tools_register_all(void) {
         NULL
     );
 
+    printf("[TOOL] set_alarm\n");
     tools_register(
         "set_alarm", 
         "Set an alarm using a structured spec object. Choose ONE mode:\n"
@@ -55,6 +63,7 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] my_add\n");
     tools_register(
         "my_add", 
         "Add two numbers", 
@@ -63,6 +72,7 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] load_history\n");
     tools_register(
         "load_history", 
         "Search chat history for relevant information.*Only when you can't find anything in the <chat> area that can be used to solve the problem*", 
@@ -71,11 +81,30 @@ void tools_register_all(void) {
         NULL
     );
     
+    printf("[TOOL] query_kv_memory\n");
     tools_register(
         "query_kv_memory", 
         "Query structured Key-Value memory. Use this to find specific information like user preferences, project configs, etc. Input is a search pattern (fuzzy match).*Only when you can't find anything in the <chat> area that can be used to solve the problem*", 
         "[\"pattern\"]", 
         tool_query_kv_memory,
+        NULL
+    );
+
+    printf("[TOOL] iot_control\n");
+    tools_register(
+        "iot_control",
+        "Publish a message to a specific MQTT topic to control IoT devices.",
+        "[\"topic\", \"command\"]",
+        tool_iot_control,
+        NULL
+    );
+
+    printf("[TOOL] iot_subscribe\n");
+    tools_register(
+        "iot_subscribe",
+        "Subscribe to a specific MQTT topic to receive future messages from IoT devices or sensors. The messages will appear as 'User' input with the topic as source.",
+        "[\"topic\"]",
+        tool_iot_subscribe,
         NULL
     );
 }

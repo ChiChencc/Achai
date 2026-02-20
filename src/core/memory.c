@@ -10,7 +10,7 @@
 #include "../utils/cJSON.h"
 #include "../utils/logger.h"
 #include "../network/llm_client.h"
-#include "../local_llm/embedding.h"
+#include "../embedding/embedding.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,11 +29,11 @@ typedef struct {
 } ArchiveJob;
 
 const char* PROMPT_ARCHIVE_TEMPLATE = 
-    "Analyze the following conversation history.\n"
-    "1. Summarize the key points.\n"
-    "2. Determine if it contains valuable information (technical details, decisions, user preferences) worth remembering long-term.\n"
-    "3. Extract key information into a flat JSON object (Key-Value pairs) if any. Keys should be concise and standard (e.g., 'user_name', 'project_goal').\n"
-    "Return JSON only (no markdown, no code blocks):\n"
+    "分析以下对话历史。\n"
+    "1. 总结关键点。\n"
+    "2. 判断是否包含值得长期记忆的有价值信息（技术细节、决策、用户偏好）。\n"
+    "3. 如果有，提取关键信息为扁平的 JSON 对象（键值对）。键应简洁且标准化（例如 '用户名', '用户爱好'）。键和值都应是中文。\n"
+    "仅返回 JSON（无 markdown，无代码块）：\n"
     "{\n"
     "  \"summary\": \"string\",\n"
     "  \"is_important\": boolean,\n"
@@ -41,6 +41,40 @@ const char* PROMPT_ARCHIVE_TEMPLATE =
     "}\n"
     "\n"
     "Conversation:\n%s";
+
+// --- JSON History Management ---
+
+static char* get_history_file_path() {
+    const char* db_path = getenv("ACHAI_MEMORY_PATH");
+    
+    // 如果 ACHAI_MEMORY_PATH 是目录（不以 .db 结尾），则拼上默认文件名
+    if (db_path) {
+        static char path[1024];
+        strncpy(path, db_path, sizeof(path) - 1);
+        path[sizeof(path) - 1] = '\0';
+        
+        // 检查是否是目录路径（这里简单判断是否以 .db 结尾，如果不是，认为是目录）
+        size_t len = strlen(path);
+        if (len < 3 || strcmp(path + len - 3, ".db") != 0) {
+            // 是目录，追加 /chat_history.json
+            if (path[len-1] != '/') {
+                strcat(path, "/");
+            }
+            strcat(path, "chat_history.json");
+            return path;
+        }
+
+        // 是文件路径，提取目录部分
+        char* last_slash = strrchr(path, '/');
+        if (last_slash) {
+            *(last_slash + 1) = '\0'; // Keep slash
+            strcat(path, "chat_history.json");
+            return path;
+        }
+    }
+    
+    return "memory/chat_history.json";
+}
 
 int memory_init(const char* db_path, const char* embedding_model_path) {
     if (embedding_init(embedding_model_path) != 0) {
@@ -57,6 +91,9 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
         return -1;
     }
     LOG_INFO("Memory archiver thread pool created.");
+
+    // Print history file path for debugging
+    LOG_INFO("Chat history file path: %s", get_history_file_path());
 
     int rc = sqlite3_open(db_path, &db);
     if (rc) {
@@ -548,39 +585,6 @@ char* memory_search_kv(const char* pattern) {
     return json_str;
 }
 
-// --- JSON History Management ---
-
-static char* get_history_file_path() {
-    const char* db_path = getenv("ACHAI_DB_PATH");
-    
-    // 如果 ACHAI_DB_PATH 是目录（不以 .db 结尾），则拼上默认文件名
-    if (db_path) {
-        static char path[1024];
-        strncpy(path, db_path, sizeof(path) - 1);
-        path[sizeof(path) - 1] = '\0';
-        
-        // 检查是否是目录路径（这里简单判断是否以 .db 结尾，如果不是，认为是目录）
-        size_t len = strlen(path);
-        if (len < 3 || strcmp(path + len - 3, ".db") != 0) {
-            // 是目录，追加 /chat_history.json
-            if (path[len-1] != '/') {
-                strcat(path, "/");
-            }
-            strcat(path, "chat_history.json");
-            return path;
-        }
-
-        // 是文件路径，提取目录部分
-        char* last_slash = strrchr(path, '/');
-        if (last_slash) {
-            *(last_slash + 1) = '\0'; // Keep slash
-            strcat(path, "chat_history.json");
-            return path;
-        }
-    }
-    
-    return "database/chat_history.json";
-}
 
 MemoryMessage* memory_load_recent_chat(int limit, int* count_out) {
     char* path = get_history_file_path();
@@ -605,7 +609,7 @@ MemoryMessage* memory_load_recent_chat(int limit, int* count_out) {
         fclose(f);
         return NULL;
     }
-    if (fread(content, 1, length, f) != length) {
+    if (fread(content, 1, length, f) != (size_t)length) {
         // Handle read error or partial read
     }
     content[length] = '\0';
@@ -664,7 +668,7 @@ void memory_append_chat(const char* role, const char* content) {
         if (length > 0) {
             char* buf = (char*)malloc(length + 1);
             if (buf) {
-                if (fread(buf, 1, length, f) != length) {
+                if (fread(buf, 1, length, f) != (size_t)length) {
                     // Handle error
                 }
                 buf[length] = '\0';
@@ -730,7 +734,7 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
     
     char* buf = (char*)malloc(length + 1);
     if (!buf) { fclose(f); return 0; }
-    if (fread(buf, 1, length, f) != length) {
+    if (fread(buf, 1, length, f) != (size_t)length) {
         // Handle error
     }
     buf[length] = '\0';

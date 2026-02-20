@@ -143,6 +143,14 @@ void mcp_http_client_destroy(McpHttpClient *client) {
     free(client);
 }
 
+void mcp_http_client_reset_session(McpHttpClient *client) {
+    if (!client) return;
+    if (client->session_id) {
+        free(client->session_id);
+        client->session_id = NULL;
+    }
+}
+
 char *mcp_http_client_send_message(McpHttpClient *client, const char *json_payload) {
     if (!client || !client->base_url) return NULL;
     

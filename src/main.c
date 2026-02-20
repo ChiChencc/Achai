@@ -16,6 +16,8 @@
 #include "tools/tools.h"
 
 int main(int argc, char* argv[]) {
+    printf("...........................\n");
+
     // 1. 加载环境变量 (必须最先执行)
     load_dotenv();
 
@@ -36,7 +38,7 @@ int main(int argc, char* argv[]) {
     mcp_manager_init();
 
     // 初始化 Memory
-    const char* db_env = getenv("ACHAI_DB_PATH");
+    const char* db_env = getenv("ACHAI_MEMORY_PATH");
     char db_path[1024];
 
     if (db_env) {
@@ -79,18 +81,18 @@ int main(int argc, char* argv[]) {
 
     if (mqtt_init() == 0) {
         if (mqtt_connect_broker() == 0) {
-            printf("MQTT: Connected to %s:%s (Client ID: %s)\n", 
+            printf("[MQTT] Connected to %s:%s (Client ID: %s)\n", 
                    getenv("MQTT_HOST") ? getenv("MQTT_HOST") : "localhost",
                    getenv("MQTT_PORT") ? getenv("MQTT_PORT") : "1883",
                    getenv("MQTT_CLIENT_ID") ? getenv("MQTT_CLIENT_ID") : "achai_client");
             mqtt_subscribe(topic_in, 1);
         } else {
             LOG_E("[Main] Failed to connect to MQTT broker. Running in offline mode.");
-            printf("MQTT: Connection Failed (Offline Mode)\n");
+            printf("[MQTT] Connection Failed (Offline Mode)\n");
         }
     } else {
         LOG_E("[Main] Failed to init MQTT.");
-        printf("MQTT: Init Failed\n");
+        printf("[MQTT] Init Failed\n");
     }
 
     // 初始化调度器
@@ -145,6 +147,7 @@ int main(int argc, char* argv[]) {
             config->provider, 
             config->model_id, 
             agent->config.max_steps);
+    printf("...........................\n");
 
     printf(">>> ");
     fflush(stdout);
@@ -152,7 +155,7 @@ int main(int argc, char* argv[]) {
     while (1) {
         // 检查 MQTT 重连
         if (mqtt_check_reconnect() == 1) {
-            printf("MQTT: Reconnected\n");
+            printf("[MQTT] Reconnected\n");
             mqtt_subscribe(topic_in, 1);
         }
 
@@ -207,19 +210,27 @@ int main(int argc, char* argv[]) {
         } else {
             // 1. Agent Notification (LLM Response)
             if (agent_fd != -1 && FD_ISSET(agent_fd, &readfds)) {
-                char* response = agent_handle_completion(agent);
-                // If response is NULL, it means the agent is still thinking (multi-step)
-                // If response is NOT NULL, it means the agent finished a task or failed.
+                bool is_final = false;
+                char* response = agent_handle_completion(agent, &is_final);
+                // If response is NULL, it means the agent is still thinking (multi-step) without answer
+                // If response is NOT NULL, it means the agent has an answer (intermediate or final)
                 
                 if (response) {
-                    printf("\nAchai: %s\n", response);
+                    if (is_final) {
+                        printf("\nAchai (Final): %s\n", response);
+                    } else {
+                        printf("\nAchai (Intermediate): %s\n", response);
+                    }
                     
                     // Publish to MQTT
                     mqtt_publish(topic_out, response, 1);
                     
                     free(response);
-                    printf(">>> ");
-                    fflush(stdout);
+                    
+                    if (is_final) {
+                        printf(">>> ");
+                        fflush(stdout);
+                    }
                 }
                 // If NULL, do nothing, agent is still running internally
             }
@@ -228,9 +239,9 @@ int main(int argc, char* argv[]) {
             if (ipc_fd != -1 && FD_ISSET(ipc_fd, &readfds)) {
                 IPCMessage msg;
                 if (ipc_read_msg(&msg) > 0) {
-                    printf("\n[MQTT Message] Topic: %s\nPayload: %s\n", msg.source, msg.content);
+                    printf("\n[MQTT] Message Topic: %s\nPayload: %s\n", msg.source, msg.content);
                     
-                    if (agent_handle_input(agent, "User", msg.content) == 0) {
+                    if (agent_handle_input(agent, msg.source, msg.content) == 0) {
                         // Task submitted
                     } else {
                         printf("Achai: Busy.\n");

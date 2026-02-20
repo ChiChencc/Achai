@@ -25,4 +25,7 @@ void mcp_http_client_destroy(McpHttpClient *client);
 // Supports both application/json and text/event-stream responses
 char *mcp_http_client_send_message(McpHttpClient *client, const char *json_payload);
 
+// Reset the session ID
+void mcp_http_client_reset_session(McpHttpClient *client);
+
 #endif // MCP_HTTP_CLIENT_H
