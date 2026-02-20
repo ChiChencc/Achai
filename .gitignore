@@ -9,9 +9,12 @@
 !README.md
 !.gitignore
 
-# Whitelist src and cmake directory and everything inside it
+# Whitelist src, cmake, include, skills, third_party directory and everything inside it
 !src/**
 !cmake/**
+!include/**
+!skills/**
+!third_party/**
 
 # Re-ignore compiled object files anywhere
 *.o
