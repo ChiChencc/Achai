@@ -9,12 +9,13 @@
 !README.md
 !.gitignore
 
-# Whitelist src, cmake, include, skills, third_party directory and everything inside it
+# Whitelist src, cmake, include, skills, third_party, tests directory and everything inside it
 !src/**
 !cmake/**
 !include/**
 !skills/**
 !third_party/**
+!tests/**
 
 # Re-ignore compiled object files anywhere
 *.o
@@ -29,10 +30,10 @@ build_arm/
 cmake-build-*/
 
 # Ignore runtime data
-workspace/
-memory/
-models/
-logs/
+/workspace/
+/memory/
+/models/
+/logs/
 .env
 
 # OS specific
