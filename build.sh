@@ -17,6 +17,16 @@ echo "==========================================================================
 echo "开始编译 Achai (x86_64 / 本地)..."
 echo "=============================================================================="
 
+# 检查是否为 Debian/Ubuntu 系统
+if [ -f "/etc/debian_version" ]; then
+    echo "检测到 Debian/Ubuntu 系统，尝试安装构建依赖..."
+    # 避免 sudo 交互，如果已经安装则跳过
+    sudo apt-get update > /dev/null 2>&1 || true
+    sudo apt-get install -y build-essential cmake libssl-dev libcurl4-openssl-dev zlib1g-dev || {
+        echo "警告: 依赖安装失败，尝试继续构建..."
+    }
+fi
+
 # 创建构建目录
 mkdir -p "${BUILD_DIR}"
 cd "${BUILD_DIR}"
