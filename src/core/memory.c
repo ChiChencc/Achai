@@ -17,6 +17,9 @@
 
 #include "../utils/thread_pool.h"
 #include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <errno.h>
 
 static sqlite3* db = NULL;
 static int embedding_dim = 0;
@@ -76,6 +79,46 @@ static char* get_history_file_path() {
     return "memory/chat_history.json";
 }
 
+static void recursive_mkdir(const char *dir) {
+    char tmp[1024];
+    char *p = NULL;
+    size_t len;
+
+    snprintf(tmp, sizeof(tmp), "%s", dir);
+    len = strlen(tmp);
+    if (len > 0 && tmp[len - 1] == '/')
+        tmp[len - 1] = 0;
+        
+    for (p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = 0;
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
+                LOG_ERROR("Failed to create directory %s: %s", tmp, strerror(errno));
+            }
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
+        LOG_ERROR("Failed to create directory %s: %s", tmp, strerror(errno));
+    }
+}
+
+static void ensure_directory_for_file(const char* filepath) {
+    if (!filepath) return;
+    char dir[1024];
+    strncpy(dir, filepath, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = '\0';
+    
+    char* last_slash = strrchr(dir, '/');
+    if (last_slash) {
+        *last_slash = '\0';
+        // Only try to create if it looks like a path (not just filename)
+        if (strlen(dir) > 0) {
+            recursive_mkdir(dir);
+        }
+    }
+}
+
 int memory_init(const char* db_path, const char* embedding_model_path) {
     if (embedding_init(embedding_model_path) != 0) {
         LOG_ERROR("Failed to initialize embedding model");
@@ -94,6 +137,12 @@ int memory_init(const char* db_path, const char* embedding_model_path) {
 
     // Print history file path for debugging
     LOG_INFO("Chat history file path: %s", get_history_file_path());
+    
+    // Ensure directory exists for history file
+    ensure_directory_for_file(get_history_file_path());
+    
+    // Ensure directory exists for DB file
+    ensure_directory_for_file(db_path);
 
     int rc = sqlite3_open(db_path, &db);
     if (rc) {

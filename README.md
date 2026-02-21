@@ -28,48 +28,46 @@ Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时�
 *   **Make**
 *   **libcurl** (用于 HTTP 请求)
 *   **pthread** (线程支持)
+*   **OpenSSL** (用于 HTTPS/MQTT)
+*   **zlib** (用于数据压缩)
 
 ### 编译步骤
 
-1.  **克隆项目**
-    ```bash
-    git clone <repository_url>
-    cd achai
-    ```
-
-2.  **创建构建目录并编译**
-    ```bash
-    mkdir -p build
-    cd build
-    cmake ..
-    make
-    ```
-
-3.  **编译结果**
-### 编译结果
-    编译成功后，可执行文件 `Achai` 将生成在 `build/` 目录下。
-
-### 交叉编译 (Cross Compilation)
-
-由于本项目依赖 `libcurl`，交叉编译时需要自行解决 ARM 架构的库依赖。
-
-**推荐方案：在目标设备（如树莓派）上直接编译**
-这是最简单的方式，无需配置复杂的交叉编译环境。
-
-1.  在树莓派上安装依赖：
-    ```bash
-    sudo apt install cmake gcc g++ libcurl4-openssl-dev make
-    ```
-2.  下载并编译项目（同上文“编译步骤”）。
-
-**高级方案：在 x86 主机上交叉编译**
-如果您必须在 PC 上编译，请确保已安装 `gcc-aarch64-linux-gnu` 和 ARM 版本的 `libcurl` 库（通常需要自行编译 libcurl 到 sysroot）。
+#### 1. 克隆项目
 ```bash
-# 示例：仅当您已配置好 sysroot 环境时使用
-mkdir -p build-arm
-cd build-arm
-cmake -DCMAKE_TOOLCHAIN_FILE=../cmake/arm_toolchain.cmake ..
-make
+git clone <repository_url>
+cd achai
+```
+
+#### 2. 本地编译 (x86_64)
+使用提供的脚本进行一键编译：
+```bash
+chmod +x build.sh
+./build.sh
+```
+编译成功后，可执行文件 `Achai` 将生成在 `build/` 目录下。
+
+#### 3. 交叉编译 (ARM)
+如果您需要为 ARM 设备（如树莓派、IoT 网关）编译，请使用专门的交叉编译脚本。
+该脚本会自动下载并静态编译 `curl`, `openssl`, `zlib` 等依赖库，生成无需外部依赖的静态二进制文件。
+
+```bash
+chmod +x build_arm.sh
+./build_arm.sh
+```
+编译成功后，可执行文件 `Achai` 将生成在 `build_arm/` 目录下。
+
+**部署到 ARM 设备：**
+请将以下文件复制到设备：
+1. `build_arm/Achai` (可执行文件)
+2. `.env` (配置文件)
+3. `cacert.pem` (CA 证书，用于 HTTPS)
+4. `skills/` 目录 (可选)
+
+运行前请设置证书环境变量：
+```bash
+export CURL_CA_BUNDLE=/path/to/cacert.pem
+./Achai
 ```
 
 ### 调试模式 (可选)
@@ -77,6 +75,7 @@ make
 如果需要开启调试符号及内存检查 (AddressSanitizer):
 
 ```bash
+# 修改 build.sh 或 build_arm.sh 中的 CMAKE_BUILD_TYPE
 cmake -DCMAKE_BUILD_TYPE=Debug ..
 make
 ```

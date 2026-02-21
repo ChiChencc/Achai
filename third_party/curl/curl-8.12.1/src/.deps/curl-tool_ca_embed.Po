@@ -1,0 +1,3 @@
+curl-tool_ca_embed.o: tool_ca_embed.c \
+ /usr/aarch64-linux-gnu/include/stdc-predef.h
+/usr/aarch64-linux-gnu/include/stdc-predef.h:

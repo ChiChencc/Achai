@@ -63,19 +63,35 @@ set_source_files_properties(${MEMORY_SRC} PROPERTIES COMPILE_FLAGS "-DSQLITE_COR
 
 
 # Link libraries
-target_link_libraries(unit_tests
-    m
-    paho-mqtt3c-static
-    pthread
-    ${CURL_LIBRARIES}
-    llama
-    dl
-)
-
-# Add Sanitizer Link Flags for Debug Build
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_link_libraries(unit_tests PRIVATE -fsanitize=address -fsanitize=undefined)
+if(CMAKE_CROSSCOMPILING)
+    target_link_libraries(unit_tests PRIVATE
+        m
+        paho-mqtt3cs-static
+        pthread
+        ${CURL_LIBRARIES}
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        llama
+        ggml
+        dl
+    )
+else()
+    target_link_libraries(unit_tests PRIVATE
+        m
+        paho-mqtt3cs-static
+        pthread
+        ${CURL_LIBRARIES}
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        llama
+        ggml
+        dl
+    )
 endif()
+
+# Add Sanitizer Link Flags for Debug Build (Moved to end of file)
 
 # Register test
 add_test(NAME unit_tests COMMAND unit_tests)
@@ -98,6 +114,16 @@ target_compile_definitions(network_tests PRIVATE sleep=mock_sleep)
 
 target_compile_options(network_tests PRIVATE -Wall -Wextra)
 
+target_link_libraries(network_tests PRIVATE
+    m
+    pthread
+    ${CURL_LIBRARIES}
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ZLIB::ZLIB
+    dl
+)
+
 add_test(NAME network_tests COMMAND network_tests)
 
 # --- Integration Tests ---
@@ -118,8 +144,11 @@ target_include_directories(test_mqtt PRIVATE
 
 target_link_libraries(test_mqtt PRIVATE
     m
-    paho-mqtt3c-static
+    paho-mqtt3cs-static
     pthread
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ZLIB::ZLIB
 )
 
 # Register test
@@ -170,13 +199,14 @@ target_link_libraries(test_rag_manual PRIVATE
     m
     pthread
     ${CURL_LIBRARIES}
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ZLIB::ZLIB
     llama
+    ggml
     dl
 )
 
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_link_libraries(test_rag_manual PRIVATE -fsanitize=address -fsanitize=undefined)
-endif()
 
 # --- MCP Test ---
 add_executable(test_mcp_manual
@@ -197,6 +227,20 @@ target_link_libraries(test_mcp_manual PRIVATE
     m
     pthread
     ${CURL_LIBRARIES}
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    ZLIB::ZLIB
+    dl
 )
 
 add_test(NAME manual_mcp COMMAND test_mcp_manual)
+
+# --- Sanitizers ---
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message(STATUS "Debug build detected: Enabling AddressSanitizer and UndefinedBehaviorSanitizer for tests")
+    target_link_libraries(unit_tests PRIVATE -fsanitize=address -fsanitize=undefined)
+    target_link_libraries(network_tests PRIVATE -fsanitize=address -fsanitize=undefined)
+    target_link_libraries(test_mqtt PRIVATE -fsanitize=address -fsanitize=undefined)
+    target_link_libraries(test_rag_manual PRIVATE -fsanitize=address -fsanitize=undefined)
+    target_link_libraries(test_mcp_manual PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()

@@ -1,0 +1,13 @@
+# This is a generated file.  Do not edit.
+buildinfo.configure.tool: configure
+buildinfo.configure.args:  '--host=aarch64-linux-gnu' '--prefix=/home/chichen/achai/build_arm_deps' '--disable-shared' '--enable-static' '--with-openssl=/home/chichen/achai/build_arm_deps' '--with-zlib=/home/chichen/achai/build_arm_deps' '--without-zstd' '--disable-ntlm-wb' '--disable-ntlm' '--disable-dict' '--disable-file' '--disable-ftp' '--disable-gopher' '--disable-imap' '--disable-ldap' '--disable-ldaps' '--disable-pop3' '--disable-rtsp' '--disable-smb' '--disable-smtp' '--disable-telnet' '--disable-tftp' '--without-libpsl' '--without-libidn2' '--without-nghttp2' '--disable-threaded-resolver' 'host_alias=aarch64-linux-gnu' 'CC=aarch64-linux-gnu-gcc'
+buildinfo.host: x86_64-pc-linux-gnu
+buildinfo.host.cpu: x86_64
+buildinfo.host.os: linux-gnu
+buildinfo.target: aarch64-unknown-linux-gnu
+buildinfo.target.cpu: aarch64
+buildinfo.target.os: linux-gnu
+buildinfo.target.flags: UNIX GCC CROSS
+buildinfo.compiler: GNU_C
+buildinfo.compiler.version: 13
+buildinfo.sysroot: 

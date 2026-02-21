@@ -27,6 +27,7 @@ Achai
 # Ignore build artifacts
 build/
 build_arm/
+build_arm_deps/
 cmake-build-*/
 
 # Ignore runtime data
