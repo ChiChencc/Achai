@@ -88,5 +88,5 @@ char* tools_get_descriptions(void) {
     
     char* json_str = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
-    return json_str;
+    return json_str; // Caller must use cJSON_free
 }

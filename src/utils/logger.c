@@ -3,6 +3,7 @@
 #include <string.h>
 #include <time.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include "logger.h"
 #include "cJSON.h"
 
@@ -133,11 +134,15 @@ void logger_log_json(int level, const char* file, int line, const char* title, c
     // Parse JSON
     cJSON* json = cJSON_Parse(json_str);
     char* pretty_json = NULL;
+    bool is_cjson_alloc = false;
+
     if (json) {
         pretty_json = cJSON_Print(json); // Pretty print
         cJSON_Delete(json);
+        is_cjson_alloc = true;
     } else {
         pretty_json = strdup(json_str ? json_str : "(null)"); // Fallback
+        is_cjson_alloc = false;
     }
 
     // Print Header
@@ -152,6 +157,9 @@ void logger_log_json(int level, const char* file, int line, const char* title, c
         fflush(g_log_fp);
     }
 
-    if (pretty_json) free(pretty_json);
+    if (pretty_json) {
+        if (is_cjson_alloc) cJSON_free(pretty_json);
+        else free(pretty_json);
+    }
 }
 

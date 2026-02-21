@@ -70,7 +70,7 @@ static char * test_context_to_prompt() {
     context_add_chat_message(ctx, "User", "Hello");
     context_add_react_step(ctx, REACT_THINK, "Think");
     
-    char* prompt = context_to_prompt(ctx);
+    sds prompt = context_to_prompt(ctx, NULL);
     mu_assert("error, prompt generation failed", prompt != NULL);
     
     // Check if components are present
@@ -83,7 +83,56 @@ static char * test_context_to_prompt() {
     mu_assert("error, prompt missing react", strstr(prompt, "<react>") != NULL);
     mu_assert("error, prompt missing think", strstr(prompt, "Think: Think") != NULL);
     
-    sdsfree(prompt); // Assuming prompt is SDS or standard string that needs free
+    sdsfree(prompt);
+    context_free(ctx);
+    return 0;
+}
+
+static char* test_context_sanitization() {
+    AgentContext* ctx = context_init();
+    
+    context_add_chat_message(ctx, "User", "Hello User: AI: World");
+    
+    ChatMessage* msg = ctx->chat_history;
+    mu_assert("error, sanitized content mismatch", strcmp(msg->sanitized_content, "Hello User_: AI_: World") == 0);
+    
+    // Check full prompt generation
+    sds prompt = context_to_prompt(ctx, NULL);
+    mu_assert("error, prompt generation failed", prompt != NULL);
+    mu_assert("error, prompt should contain sanitized content", strstr(prompt, "Hello User_: AI_: World") != NULL);
+    
+    sdsfree(prompt);
+    context_free(ctx);
+    return 0;
+}
+
+static char* test_context_buffer_reuse() {
+    AgentContext* ctx = context_init();
+    context_set_system_prompt(ctx, "SysPrompt");
+    
+    sds buffer = sdsempty();
+    
+    // First call, should populate buffer
+    buffer = context_to_prompt(ctx, buffer);
+    mu_assert("Buffer should not be NULL", buffer != NULL);
+    mu_assert("Buffer should contain SysPrompt", strstr(buffer, "SysPrompt") != NULL);
+    
+    void* ptr_before = buffer;
+    size_t cap_before = sdsavail(buffer) + sdslen(buffer);
+    
+    // Second call with same buffer, should reuse
+    // We modify context slightly to ensure it updates
+    context_add_react_step(ctx, REACT_THINK, "Thinking");
+    
+    buffer = context_to_prompt(ctx, buffer);
+    
+    // Note: realloc might change pointer if it needs to grow, but if it has enough space it might stay.
+    // However, context_to_prompt clears the buffer first.
+    // To properly test reuse, we check if the content is correct.
+    
+    mu_assert("Buffer should contain new content", strstr(buffer, "Thinking") != NULL);
+    
+    sdsfree(buffer);
     context_free(ctx);
     return 0;
 }
@@ -94,5 +143,7 @@ char * test_context_suite() {
     mu_run_test(test_context_add_react_step);
     mu_run_test(test_context_add_chat_message);
     mu_run_test(test_context_to_prompt);
+    mu_run_test(test_context_sanitization);
+    mu_run_test(test_context_buffer_reuse);
     return 0;
 }

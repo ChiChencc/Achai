@@ -12,6 +12,7 @@ char * test_memory_suite();
 char * test_agent_suite();
 char * test_tools_suite();
 char * test_skills_suite();
+char * test_json_allocator_suite();
 
 /* Runner */
 static char * all_tests() {
@@ -23,6 +24,7 @@ static char * all_tests() {
     mu_run_test(test_agent_suite);
     mu_run_test(test_tools_suite);
     mu_run_test(test_skills_suite);
+    mu_run_test(test_json_allocator_suite);
     return 0;
 }
 

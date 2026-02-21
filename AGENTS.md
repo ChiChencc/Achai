@@ -6,6 +6,25 @@
 涉及到字符串处理时，请调用utils/sds.h中的工具（sds库）
 编译项目时，进入build目录，执行cmake .. && make
 
+## 内存管理规范 (Memory Management)
+
+本项目使用了自定义的内存分配器 (`src/utils/json_allocator.c`) 来优化 cJSON 的内存使用。为了避免内存错误（如 heap-buffer-overflow 或 double-free），必须严格遵守以下规范：
+
+1.  **cJSON 对象管理**:
+    *   创建: 使用 `cJSON_CreateObject`, `cJSON_CreateArray` 等标准 API。
+    *   销毁: 必须使用 `cJSON_Delete(root)` 销毁根对象。
+
+2.  **cJSON 字符串释放**:
+    *   **规则**: 所有由 `cJSON_Print`, `cJSON_PrintUnformatted`, `cJSON_PrintBuffered` 返回的字符串，**必须**使用 `cJSON_free()` 释放。
+    *   **禁止**: 严禁使用标准库的 `free()` 释放 cJSON 生成的字符串。
+    *   *原因*: cJSON 可能配置了自定义的内存池钩子 (Hooks)，标准 `free()` 无法正确处理自定义分配器的元数据（Header）。
+
+3.  **工具函数返回值 (Tools)**:
+    *   **规则**: 所有工具函数 (`tool_func_t`) 返回的字符串结果，**必须**使用 `cJSON` 的分配器分配。
+    *   **推荐**: 使用 `cJSON_strdup` (定义在 `tools/tool_wrapper.h`) 来复制字符串。
+    *   **禁止**: 严禁直接返回 `strdup()` (标准 malloc) 分配的字符串，因为 Agent 框架层会统一调用 `cJSON_free()` 来释放工具的返回值。
+    *   *例外*: 如果返回的是 `cJSON_Print` 的结果，直接返回即可（因为它已经使用了正确的分配器）。
+
 ## 项目愿景与目标 (Vision & Goals)
 
 ### 核心目的
@@ -161,10 +180,7 @@ achai/
     *   [x] **Tool Discovery**: 实现了 `tools/list` 协议，自动发现 MCP Server 提供的工具。
     *   [x] **Integration**: 实现了动态工具注册 (`Dynamic Registration`)，将 MCP 工具映射为 Agent 可用的本地工具 (`tools_register`)。
 
-### 下一步 (Next Steps)
-1.  **[P0] IoT Tooling**
-    *   实现 `tool_iot_control`: 通过 MQTT 发布控制指令。
-    *   实现 `tool_iot_query`: 通过 MQTT 查询传感器状态。
+
 
 ### 待开发 (Planned)
 *   **Local LLM**: 集成 llama.cpp (Generation Mode)。

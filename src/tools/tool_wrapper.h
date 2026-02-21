@@ -7,6 +7,15 @@
 #include "utils/cJSON.h"
 #include "utils/logger.h"
 
+// Helper to duplicate string using cJSON allocator
+static inline char* cJSON_strdup(const char* str) {
+    if (!str) return NULL;
+    size_t len = strlen(str) + 1;
+    char* copy = (char*)cJSON_malloc(len);
+    if (copy) memcpy(copy, str, len);
+    return copy;
+}
+
 // --- Tool Definition Macros ---
 
 // Define a tool function
@@ -25,7 +34,7 @@
         if (_item && cJSON_IsString(_item)) { \
             name = _item->valuestring; \
         } else { \
-            return strdup("Error: Argument " #name " (index " #idx ") must be a string"); \
+            return cJSON_strdup("Error: Argument " #name " (index " #idx ") must be a string"); \
         } \
     }
 
@@ -38,7 +47,7 @@
         if (_item && cJSON_IsNumber(_item)) { \
             name = _item->valueint; \
         } else { \
-            return strdup("Error: Argument " #name " (index " #idx ") must be an integer"); \
+            return cJSON_strdup("Error: Argument " #name " (index " #idx ") must be an integer"); \
         } \
     }
 
@@ -51,7 +60,7 @@
         if (_item && cJSON_IsObject(_item)) { \
             name = _item; \
         } else { \
-            return strdup("Error: Argument " #name " (index " #idx ") must be a JSON object"); \
+            return cJSON_strdup("Error: Argument " #name " (index " #idx ") must be a JSON object"); \
         } \
     }
 
@@ -59,7 +68,7 @@
 
 // Return a string result
 // Usage: RETURN_STRING("Hello World");
-#define RETURN_STRING(str) return strdup(str)
+#define RETURN_STRING(str) return cJSON_strdup(str)
 
 // Return an integer result (converted to string)
 // Usage: RETURN_INT(123);
@@ -67,7 +76,7 @@
     { \
         char _buf[32]; \
         snprintf(_buf, sizeof(_buf), "%d", val); \
-        return strdup(_buf); \
+        return cJSON_strdup(_buf); \
     }
 
 // Return a JSON object (as string)
@@ -84,7 +93,7 @@
     { \
         char _buf[256]; \
         snprintf(_buf, sizeof(_buf), "Error: %s", msg); \
-        return strdup(_buf); \
+        return cJSON_strdup(_buf); \
     }
 
 #endif // TOOL_WRAPPER_H

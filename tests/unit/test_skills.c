@@ -65,7 +65,7 @@ static char * test_skills_get_json_list() {
     mu_assert("skill_desc mismatch", strcmp(desc->valuestring, DUMMY_SKILL_DESC) == 0);
 
     cJSON_Delete(json);
-    free(json_str);
+    cJSON_free(json_str);
 
     teardown_skills();
     return 0;
@@ -93,7 +93,7 @@ static char * test_skills_load_content() {
     mu_assert("skill_content mismatch", strstr(content->valuestring, DUMMY_SKILL_CONTENT) != NULL);
 
     cJSON_Delete(json);
-    free(json_str);
+    cJSON_free(json_str);
 
     teardown_skills();
     return 0;

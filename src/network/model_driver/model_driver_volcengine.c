@@ -200,7 +200,7 @@ static LLMResponse* volcengine_chat(const LLMConfig* config, const LLMRequest* r
         curl_easy_cleanup(curl);
     }
 
-    free(payload);
+    cJSON_free(payload);
     free(chunk.memory);
     curl_global_cleanup();
     

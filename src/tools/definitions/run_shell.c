@@ -69,7 +69,7 @@ DEFINE_TOOL(run_shell) {
         // Parent process
         close(pipefd[1]); // Close write end
 
-        char* output = malloc(MAX_OUTPUT);
+        char* output = (char*)cJSON_malloc(MAX_OUTPUT);
         if (!output) {
             close(pipefd[0]);
             waitpid(pid, NULL, 0);
@@ -88,10 +88,10 @@ DEFINE_TOOL(run_shell) {
         waitpid(pid, NULL, 0);
 
         if (total_read == 0) {
-            free(output);
+            cJSON_free(output);
             RETURN_STRING("(No output)");
         }
 
-        return output; // output was malloc'd and needs to be returned (which is ownership transfer)
+        return output; // output was cJSON_malloc'd and needs to be returned (ownership transfer)
     }
 }

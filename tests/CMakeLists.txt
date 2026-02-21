@@ -18,6 +18,7 @@ add_executable(unit_tests
     unit/test_agent.c
     unit/test_skills.c
     unit/test_tools.c
+    unit/test_json_allocator.c
     unit/mocks.c
     ${TEST_SRC_FILES}
 )

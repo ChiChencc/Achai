@@ -1,5 +1,6 @@
 #include "minunit.h"
 #include "core/memory.h"
+#include "utils/cJSON.h"
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -45,7 +46,7 @@ static char * test_memory_archive_chat() {
     // memory_search_history returns the original content, not the summary
     mu_assert("error, search result content mismatch", strstr(results, "testing memory") != NULL);
     
-    free(results);
+    cJSON_free(results);
     teardown();
     return 0;
 }
@@ -73,7 +74,7 @@ static char * test_memory_kv() {
     char* search_res = memory_search_kv("mock");
     mu_assert("error, search_kv failed", search_res != NULL);
     mu_assert("error, search_kv content mismatch", strstr(search_res, "mock_test") != NULL);
-    free(search_res);
+    cJSON_free(search_res);
     
     teardown();
     return 0;

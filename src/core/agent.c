@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <pthread.h>
 #include "agent.h"
 #include "context.h"
 #include "memory.h"
@@ -14,6 +15,7 @@
 #include "../utils/cJSON.h"
 #include "../utils/logger.h"
 #include "../utils/sds.h"
+#include "../utils/mempool.h"
 
 // --- Internal Structures ---
 
@@ -23,10 +25,33 @@ typedef struct {
     int pipe_fd;
 } LLMTaskArgs;
 
+typedef struct {
+    cJSON* actions; // Array of actions to execute
+    int pipe_fd;
+    AgentContext* ctx; // For context access if needed (be careful with threads)
+} ToolTaskArgs;
+
+static MemPool event_pool;
+static MemPool tool_args_pool;
+static MemPool llm_args_pool;
+static pthread_once_t agent_pool_init_once = PTHREAD_ONCE_INIT;
+
+static void init_agent_pools(void) {
+    mempool_init(&event_pool, sizeof(AgentEvent), 256);
+    mempool_init(&tool_args_pool, sizeof(ToolTaskArgs), 256);
+    mempool_init(&llm_args_pool, sizeof(LLMTaskArgs), 256);
+    LOG_I("Agent memory pools initialized");
+}
+
+
 // --- Forward Declarations ---
 
-static bool parse_and_execute(const char* response, AgentContext* ctx);
+static void tool_task_worker(void* arg);
+static bool parse_and_submit_tools(const char* response, Agent* agent);
 static void agent_step(Agent* agent);
+static cJSON* execute_single_action(const char* action, const char* target, cJSON* args, AgentContext* ctx);
+
+
 
 // --- Helpers ---
 
@@ -151,11 +176,11 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
         } else {
             char err_buf[256];
             snprintf(err_buf, sizeof(err_buf), "Error: Unknown tool '%s'", target);
-            output = strdup(err_buf);
+            output = cJSON_strdup(err_buf);
         }
         
         cJSON_AddStringToObject(result_obj, "tool_result", output ? output : "(null)");
-        if (output) free(output);
+        if (output) cJSON_free(output);
 
     } else if (strcmp(action, "load_skill") == 0) {
         cJSON_AddStringToObject(result_obj, "action", "load_skill");
@@ -168,7 +193,7 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
         if (skill_json) {
             context_set_loaded_skills(ctx, skill_json);
             cJSON_AddStringToObject(result_obj, "status", "success");
-            free(skill_json);
+            cJSON_free(skill_json);
         } else {
             cJSON_AddStringToObject(result_obj, "status", "error");
             cJSON_AddStringToObject(result_obj, "message", "Skill not found");
@@ -185,7 +210,7 @@ static cJSON* execute_single_action(const char* action, const char* target, cJSO
     return result_obj;
 }
 
-static bool parse_and_execute(const char* response, AgentContext* ctx) {
+static bool parse_and_submit_tools(const char* response, Agent* agent) {
     char* json_str = extract_act_json(response);
     if (!json_str) return false;
     
@@ -197,7 +222,7 @@ static bool parse_and_execute(const char* response, AgentContext* ctx) {
         return false;
     }
     
-    cJSON* results_arr = cJSON_CreateArray();
+    cJSON* actions_to_exec = cJSON_CreateArray();
     bool has_action = false;
     
     for (int i = 1; i <= 5; i++) {
@@ -214,25 +239,77 @@ static bool parse_and_execute(const char* response, AgentContext* ctx) {
             has_action = true;
             char* args_str = args ? cJSON_PrintUnformatted(args) : strdup("[]");
             LOG_U("Act Request: %s -> %s | Args: %s", action->valuestring, target->valuestring, args_str);
-            if (args_str) free(args_str);
+            if (args_str) {
+                if (args) cJSON_free(args_str); // cJSON allocated
+                else free(args_str);            // strdup allocated
+            }
             
-            cJSON* result = execute_single_action(action->valuestring, target->valuestring, args, ctx);
-            cJSON_AddItemToArray(results_arr, result);
+            // Create task item
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddStringToObject(item, "action", action->valuestring);
+            cJSON_AddStringToObject(item, "target", target->valuestring);
+            if (args) cJSON_AddItemToObject(item, "args", cJSON_Duplicate(args, 1));
+            else cJSON_AddArrayToObject(item, "args");
+            
+            cJSON_AddItemToArray(actions_to_exec, item);
         }
     }
     cJSON_Delete(root);
     
     if (has_action) {
-        char* results_str = cJSON_PrintUnformatted(results_arr);
-        context_set_tool_result(ctx, results_str);
-        context_add_react_step(ctx, REACT_OBSERVE, "Action(s) executed. See <act_result>.");
-        free(results_str);
+        // Submit to thread pool
+        ToolTaskArgs* args = (ToolTaskArgs*)mempool_alloc(&tool_args_pool);
+        args->actions = actions_to_exec; // Ownership transfer
+        args->pipe_fd = agent->notify_pipe[1];
+        args->ctx = agent->context;
+        
+        thread_pool_add(agent->pool, tool_task_worker, args);
+        agent->state = AGENT_STATE_ACTING;
+        return true;
+    } else {
+        cJSON_Delete(actions_to_exec);
+        return false;
     }
-    cJSON_Delete(results_arr);
-    return has_action;
 }
 
-// --- Thread Pool Worker ---
+
+// --- Thread Pool Workers ---
+
+static void tool_task_worker(void* arg) {
+    ToolTaskArgs* args = (ToolTaskArgs*)arg;
+    cJSON* results_arr = cJSON_CreateArray();
+    
+    int count = cJSON_GetArraySize(args->actions);
+    for (int i = 0; i < count; i++) {
+        cJSON* act_obj = cJSON_GetArrayItem(args->actions, i);
+        cJSON* action = cJSON_GetObjectItem(act_obj, "action");
+        cJSON* target = cJSON_GetObjectItem(act_obj, "target");
+        cJSON* act_args = cJSON_GetObjectItem(act_obj, "args");
+        
+        if (action && target) {
+            cJSON* result = execute_single_action(action->valuestring, target->valuestring, act_args, args->ctx);
+            cJSON_AddItemToArray(results_arr, result);
+        }
+    }
+    
+    char* results_str = cJSON_PrintUnformatted(results_arr);
+    cJSON_Delete(results_arr);
+    
+    // Create Event
+    AgentEvent* event = (AgentEvent*)mempool_alloc(&event_pool);
+    event->type = AGENT_EVENT_TOOL_RESULT;
+    event->data = results_str; // Ownership transferred to main thread
+    
+    if (write(args->pipe_fd, &event, sizeof(AgentEvent*)) != sizeof(AgentEvent*)) {
+        LOG_E("Failed to write tool result to pipe");
+        cJSON_free(results_str); // Use cJSON_free
+        mempool_free(&event_pool, event);
+    }
+    
+    // Cleanup
+    cJSON_Delete(args->actions);
+    mempool_free(&tool_args_pool, args);
+}
 
 static void llm_task_worker(void* arg) {
     LLMTaskArgs* args = (LLMTaskArgs*)arg;
@@ -248,21 +325,30 @@ static void llm_task_worker(void* arg) {
     // Blocking Call
     LLMResponse* resp = llm_chat(&req);
     
+    // Create Event
+    AgentEvent* event = (AgentEvent*)mempool_alloc(&event_pool);
+    event->type = AGENT_EVENT_LLM_RESPONSE;
+    event->data = resp;
+    
     // Notify Main Thread
-    if (write(args->pipe_fd, &resp, sizeof(LLMResponse*)) != sizeof(LLMResponse*)) {
+    if (write(args->pipe_fd, &event, sizeof(AgentEvent*)) != sizeof(AgentEvent*)) {
         LOG_E("Failed to write LLM response to pipe");
         if (resp) llm_free_response(resp);
+        mempool_free(&event_pool, event);
     }
 
     // Cleanup Args
     sdsfree(args->prompt);
     free(args->model_id);
-    free(args);
+    mempool_free(&llm_args_pool, args);
 }
+
 
 // --- Agent Lifecycle ---
 
 Agent* agent_init(const char* model_id) {
+    pthread_once(&agent_pool_init_once, init_agent_pools);
+
     Agent* agent = malloc(sizeof(Agent));
     if (!agent) return NULL;
 
@@ -270,6 +356,7 @@ Agent* agent_init(const char* model_id) {
     agent->config.max_steps = 5;
     agent->current_step = 0;
     agent->state = AGENT_STATE_IDLE;
+    agent->prompt_buffer = sdsempty(); // Initialize reusable buffer
     
     // Thread Pool (4 threads)
     agent->pool = thread_pool_create(4, 10);
@@ -383,7 +470,7 @@ Agent* agent_init(const char* model_id) {
     }
     
     context_set_system_prompt(agent->context, sys_prompt);
-    free(sys_prompt);
+    free(sys_prompt); // sys_prompt is allocated by malloc/strdup, so free is correct here.
     
     const char* skills_dir = getenv("ACHAI_SKILLS_DIR");
     if (!skills_dir) skills_dir = "skills";
@@ -391,7 +478,7 @@ Agent* agent_init(const char* model_id) {
     char* skill_list = skills_get_json_list(skills_dir);
     if (skill_list) {
         context_set_skill_list(agent->context, skill_list);
-        free(skill_list);
+        cJSON_free(skill_list); // skills_get_json_list returns cJSON_Print string
     } else {
         context_set_skill_list(agent->context, "[]");
     }
@@ -400,7 +487,7 @@ Agent* agent_init(const char* model_id) {
     char* tool_list = tools_get_descriptions();
     if (tool_list) {
         context_set_tool_list(agent->context, tool_list);
-        free(tool_list);
+        cJSON_free(tool_list); // tools_get_descriptions returns cJSON_Print string
     } else {
         context_set_tool_list(agent->context, "[]");
     }
@@ -419,6 +506,7 @@ void agent_free(Agent* agent) {
     
     context_free(agent->context);
     if (agent->config.model_id) free(agent->config.model_id);
+    if (agent->prompt_buffer) sdsfree(agent->prompt_buffer);
     free(agent);
 }
 
@@ -462,20 +550,32 @@ static void agent_step(Agent* agent) {
     LOG_D("Reloaded %d messages from history (limit=%d)", count, limit);
 
     context_set_step_info(agent->context, agent->current_step, agent->config.max_steps);
-    char* prompt = context_to_prompt(agent->context);
     
-    if (!prompt) {
+    // Use a reusable buffer for prompt
+    // context_to_prompt reuses agent->prompt_buffer, updating it in place and returning it.
+    // If agent->prompt_buffer is NULL (shouldn't be), it allocates new.
+    
+    agent->prompt_buffer = context_to_prompt(agent->context, agent->prompt_buffer);
+    sds prompt_sds = agent->prompt_buffer;
+    
+    if (!prompt_sds) {
         LOG_E("Failed to generate prompt");
         agent->state = AGENT_STATE_IDLE; // Reset
         return;
     }
 
-    LOG_D("Full Prompt:\n%s", prompt);
+    LOG_D("Full Prompt:\n%s", prompt_sds);
     LOG_P("Thinking... (Async)");
 
     // Create Task
-    LLMTaskArgs* args = malloc(sizeof(LLMTaskArgs));
-    args->prompt = prompt; // Transferred ownership
+    LLMTaskArgs* args = (LLMTaskArgs*)mempool_alloc(&llm_args_pool);
+    // Since we are reusing the buffer in the main thread, we MUST duplicate it for the worker thread.
+    // The worker thread will free its copy.
+    // This is still better than reallocating the whole prompt during construction, 
+    // because context_to_prompt avoids many reallocs by reusing the large capacity of prompt_buffer.
+    // The final duplication is just one malloc + memcpy, which is fast.
+    
+    args->prompt = sdsdup(prompt_sds); 
     args->model_id = agent->config.model_id ? strdup(agent->config.model_id) : NULL;
     args->pipe_fd = agent->notify_pipe[1];
 
@@ -486,12 +586,30 @@ static void agent_step(Agent* agent) {
 int agent_handle_input(Agent* agent, const char* role, const char* input) {
     if (!agent || !input) return -1;
     
-    if (agent->state == AGENT_STATE_THINKING) {
-        LOG_W("Agent is busy thinking. Ignoring input.");
+    if (agent->state == AGENT_STATE_THINKING || agent->state == AGENT_STATE_ACTING) {
+        LOG_W("Agent is busy thinking/acting. Ignoring input.");
         return -1;
     }
 
+    // Check if role matches MQTT_TOPIC_IN env var
+    const char* env_topic = getenv("MQTT_TOPIC_IN");
+    if (!env_topic) env_topic = "achai/chat/in";
+
     const char* role_str = role ? role : "User";
+
+    if (strcmp(role_str, env_topic) == 0) {
+        // Matches the configured MQTT topic -> Normalize to "User" and proceed
+        role_str = "User";
+    } else {
+        // Not the configured MQTT topic.
+        // If it looks like an MQTT topic (contains '/'), ignore it to avoid loop triggering.
+        // "User" (stdin) and "System Event" (timer) do not contain '/' so they proceed safely.
+        if (strchr(role_str, '/')) {
+            LOG_W("Ignored message from non-target topic: %s (Expected: %s)", role_str, env_topic);
+            return 0;
+        }
+    }
+
     LOG_P("Starting ReAct Loop for [%s]: %s", role_str, input);
 
     context_clear_react_history(agent->context);
@@ -509,134 +627,113 @@ int agent_handle_input(Agent* agent, const char* role, const char* input) {
 
 char* agent_handle_completion(Agent* agent, bool* is_final) {
     if (is_final) *is_final = false;
-    if (agent->state != AGENT_STATE_THINKING) return NULL;
-
-    LLMResponse* resp = NULL;
-    ssize_t n = read(agent->notify_pipe[0], &resp, sizeof(LLMResponse*));
     
-    if (n != sizeof(LLMResponse*) || !resp) {
-        LOG_E("Failed to read LLM response from pipe");
+    // Check if we are waiting for something
+    if (agent->state != AGENT_STATE_THINKING && agent->state != AGENT_STATE_ACTING) return NULL;
+
+    AgentEvent* event = NULL;
+    ssize_t n = read(agent->notify_pipe[0], &event, sizeof(AgentEvent*));
+    
+    if (n != sizeof(AgentEvent*) || !event) {
+        LOG_E("Failed to read Agent Event from pipe");
         agent->state = AGENT_STATE_IDLE;
-        return strdup("System Error: LLM response failed.");
+        return strdup("System Error: Event read failed.");
     }
-
-    if (!resp->content) {
-        LOG_E("LLM returned no content.");
-        llm_free_response(resp);
-        agent->state = AGENT_STATE_IDLE;
-        return strdup("System Error: LLM returned empty.");
-    }
-
-    LOG_P("[LLM Output]\n%s", resp->content);
-
-    // Process Response (Task, Think, Act)
-    char* new_task_status = extract_task_block(resp->content);
-    if (new_task_status) {
-        LOG_P("Updating Task Status:\n%s", new_task_status);
-        context_set_task_status(agent->context, new_task_status);
-        
-        char* task_log = malloc(strlen("Task: \n") + strlen(new_task_status) + 1);
-        sprintf(task_log, "Task: \n%s", new_task_status);
-        context_add_react_step(agent->context, REACT_TASK, task_log);
-        free(task_log);
-        free(new_task_status);
-    }
-
-    char* think_start = strstr(resp->content, "Think:");
-    if (think_start) {
-        context_add_react_step(agent->context, REACT_THINK, think_start);
-    } else {
-        if (!new_task_status) {
-             context_add_react_step(agent->context, REACT_THINK, resp->content);
-        }
-    }
-
-    bool executed = parse_and_execute(resp->content, agent->context);
+    
     char* final_answer = NULL;
 
-    // Extract Answer: even if not Finished: True
-    // This allows intermediate answers to be sent to user
-    char* ans = extract_answer(resp->content);
-    if (ans) {
-        // If we found an answer, we treat it as something to report
-        // But we only stop the loop if Finished: True
-        final_answer = ans; 
-    }
-
-    if (extract_finished_status(resp->content)) {
-        LOG_P("Task Finished (True).");
-        if (!final_answer) {
-             // Fallback if Finished but no Answer tag (should be rare with good prompt)
-             final_answer = strdup(resp->content);
-        }
-        agent->state = AGENT_STATE_IDLE;
-        if (is_final) *is_final = true;
-    } else {
-        if (!executed) {
-            LOG_P("No action, continuing loop...");
-        }
-        // Continue loop
-        agent_step(agent);
-    }
-
-    llm_free_response(resp);
-    
-    // Check max steps if we just looped and failed to submit new task?
-    // agent_step checks max_steps.
-    if (agent->state == AGENT_STATE_FINISHED) {
-        agent->state = AGENT_STATE_IDLE;
-        if (!final_answer) final_answer = strdup("Max steps reached.");
-        if (is_final) *is_final = true;
-    }
-
-    // --- Check for duplicate final_answer if state is not IDLE ---
-    // If we are still in loop (state != IDLE), but we have a final_answer (intermediate),
-    // we should return it to be printed/sent.
-    // BUT, if we are finished (state == IDLE), we also return it.
-    // The issue is if we return it now, main.c prints it.
-    // Then next loop runs, and eventually finishes, and might print it again?
-    // Actually, if we return non-NULL, main.c thinks "task done" ??
-    // Wait, main.c logic:
-    // if (response) { ... } -> print
-    // It does NOT check agent->state.
-    
-    // So if we return intermediate answer, main.c will print it.
-    // The agent is still running (AGENT_STATE_THINKING/ACTING).
-    // Main loop will select() again and wait for next pipe message.
-    // So this is fine for "streaming" answers.
-    
-    // However, we need to make sure we don't return the SAME answer twice if the LLM repeats it?
-    // The LLM is stateless between steps unless we feed history.
-    // We feed history. So LLM shouldn't repeat "Answer: xxx" if we don't ask it to.
-    
-    // BUT: If Finished=True, we set state=IDLE.
-    // If Finished=False, we set state=THINKING (via agent_step).
-    
-    // There is a risk: agent_step() sets state=THINKING.
-    // If we return non-NULL here, main.c prints it.
-    // The loop continues.
-    
-    // What if the user sees "Answer: ..." and thinks it's done?
-    // That's UI issue.
-    
-    // Refined Logic:
-    // If we have an answer, we return it.
-    // If we are NOT finished, we continue the loop.
-    
-    if (final_answer) {
-        // Append AI answer to JSON history
-        // ONLY if we are truly finished? Or intermediate too?
-        // If we append intermediate answer, it appears in history.
-        // If the task continues, the next prompt will contain this answer.
-        // This might confuse the LLM if it sees "AI: [Answer]" but task not finished.
-        // Usually "Answer" implies completion.
+    if (event->type == AGENT_EVENT_TOOL_RESULT) {
+        // --- Handle Tool Result ---
+        char* results_str = (char*)event->data;
+        LOG_D("Tool Execution Finished. Result: %s", results_str);
         
-        // Let's only append to history if Finished=True.
-        // Intermediate answers are just for user notification.
+        context_set_tool_result(agent->context, results_str);
+        context_add_react_step(agent->context, REACT_OBSERVE, "Action(s) executed. See <act_result>.");
+        cJSON_free(results_str); // Use cJSON_free (it came from cJSON_PrintUnformatted in tool_task_worker)
+        
+        // Continue ReAct Loop (Next Think)
+        agent_step(agent);
+        
+    } else if (event->type == AGENT_EVENT_LLM_RESPONSE) {
+        // --- Handle LLM Response ---
+        LLMResponse* resp = (LLMResponse*)event->data;
+
+        if (!resp || !resp->content) {
+            LOG_E("LLM returned no content.");
+            if (resp) llm_free_response(resp);
+            agent->state = AGENT_STATE_IDLE;
+            mempool_free(&event_pool, event);
+            return strdup("System Error: LLM returned empty.");
+        }
+
+        LOG_P("[LLM Output]\n%s", resp->content);
+
+        // Process Response (Task, Think, Act)
+        char* new_task_status = extract_task_block(resp->content);
+        if (new_task_status) {
+            LOG_P("Updating Task Status:\n%s", new_task_status);
+            context_set_task_status(agent->context, new_task_status);
+            
+            char* task_log = malloc(strlen("Task: \n") + strlen(new_task_status) + 1);
+            sprintf(task_log, "Task: \n%s", new_task_status);
+            context_add_react_step(agent->context, REACT_TASK, task_log);
+            free(task_log);
+            free(new_task_status);
+        }
+
+        char* think_start = strstr(resp->content, "Think:");
+        if (think_start) {
+            context_add_react_step(agent->context, REACT_THINK, think_start);
+        } else {
+            if (!new_task_status) {
+                 context_add_react_step(agent->context, REACT_THINK, resp->content);
+            }
+        }
+
+        // Parse and Submit Tools (Async)
+        bool async_executing = parse_and_submit_tools(resp->content, agent);
+        
+        // Extract Answer
+        char* ans = extract_answer(resp->content);
+        if (ans) {
+            final_answer = ans; 
+        }
+
+        if (extract_finished_status(resp->content)) {
+            LOG_P("Task Finished (True).");
+            if (!final_answer) {
+                 final_answer = strdup(resp->content);
+            }
+            agent->state = AGENT_STATE_IDLE;
+            if (is_final) *is_final = true;
+        } else {
+            if (!async_executing) {
+                // If no tools to execute, and not finished, continue loop immediately
+                LOG_P("No action, continuing loop...");
+                agent_step(agent);
+            } else {
+                // Tools submitted, state is now AGENT_STATE_ACTING.
+                // We wait for next pipe event.
+            }
+        }
+
+        llm_free_response(resp);
+        
+        // Check max steps
+        if (agent->state == AGENT_STATE_FINISHED) {
+            agent->state = AGENT_STATE_IDLE;
+            if (!final_answer) final_answer = strdup("Max steps reached.");
+            if (is_final) *is_final = true;
+        }
+    }
+    
+    mempool_free(&event_pool, event);
+
+    // --- Final Answer Handling ---
+    if (final_answer) {
         if (agent->state == AGENT_STATE_IDLE) {
              memory_append_chat("AI", final_answer);
              
-             // Archive logic...
             int threshold = 25;
             int context_size = 5;
             const char* env_threshold = getenv("ACHAI_MEMORY_ARCHIVE_THRESHOLD");
@@ -651,6 +748,7 @@ char* agent_handle_completion(Agent* agent, bool* is_final) {
 
     return final_answer;
 }
+
 
 int agent_get_notify_fd(Agent* agent) {
     return agent->notify_pipe[0];

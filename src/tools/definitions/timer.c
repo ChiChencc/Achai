@@ -6,6 +6,7 @@
 #include "core/scheduler.h"
 #include "utils/cJSON.h"
 #include "utils/logger.h"
+#include "tools/tool_wrapper.h"
 
 // 解析时间字符串 (e.g., "1h30m", "90s", "10")
 // 返回总秒数，失败返回 -1
@@ -69,14 +70,14 @@ static int parse_duration_str(const char* str) {
 // 参数格式: ["duration_str", "task_description"]
 char* tool_timer(cJSON* args, void* user_data) {
     if (!args || !cJSON_IsArray(args) || cJSON_GetArraySize(args) < 2) {
-        return strdup("Error: Invalid arguments. Usage: [\"duration_str\", \"task_description\"]");
+        return cJSON_strdup("Error: Invalid arguments. Usage: [\"duration_str\", \"task_description\"]");
     }
 
     cJSON* duration_item = cJSON_GetArrayItem(args, 0);
     cJSON* desc_item = cJSON_GetArrayItem(args, 1);
 
     if (!cJSON_IsString(duration_item) || !cJSON_IsString(desc_item)) {
-        return strdup("Error: Arguments must be strings.");
+        return cJSON_strdup("Error: Arguments must be strings.");
     }
 
     const char* duration_str = duration_item->valuestring;
@@ -85,7 +86,7 @@ char* tool_timer(cJSON* args, void* user_data) {
     if (seconds <= 0) {
         char err_buf[128];
         snprintf(err_buf, sizeof(err_buf), "Error: Invalid duration format '%s'. Use '1h30m', '90s', etc.", duration_str);
-        return strdup(err_buf);
+        return cJSON_strdup(err_buf);
     }
 
     const char* task_desc = desc_item->valuestring;
@@ -94,7 +95,7 @@ char* tool_timer(cJSON* args, void* user_data) {
     char buffer[256];
     snprintf(buffer, sizeof(buffer), "Timer set for %d seconds (%s): '%s'", seconds, duration_str, task_desc);
     LOG_I("[Tool:Timer] %s", buffer);
-    return strdup(buffer);
+    return cJSON_strdup(buffer);
 }
 
 // Helper: 解析 HH:MM:SS 到 struct tm
@@ -113,14 +114,14 @@ static int parse_time_str(const char* time_str, int* hour, int* min, int* sec) {
 // 参数: [{"mode": "...", ...}, "task"]
 char* tool_alarm(cJSON* args, void* user_data) {
     if (!args || !cJSON_IsArray(args) || cJSON_GetArraySize(args) < 2) {
-        return strdup("Error: Invalid arguments.");
+        return cJSON_strdup("Error: Invalid arguments.");
     }
 
     cJSON* spec = cJSON_GetArrayItem(args, 0);
     cJSON* task_item = cJSON_GetArrayItem(args, 1);
 
     if (!cJSON_IsObject(spec) || !cJSON_IsString(task_item)) {
-        return strdup("Error: First arg must be JSON object, second arg must be string.");
+        return cJSON_strdup("Error: First arg must be JSON object, second arg must be string.");
     }
 
     const char* task_desc = task_item->valuestring;
@@ -128,7 +129,7 @@ char* tool_alarm(cJSON* args, void* user_data) {
     cJSON* time_item = cJSON_GetObjectItem(spec, "time");
 
     if (!mode_item || !cJSON_IsString(mode_item) || !time_item || !cJSON_IsString(time_item)) {
-        return strdup("Error: Missing 'mode' or 'time' field in spec.");
+        return cJSON_strdup("Error: Missing 'mode' or 'time' field in spec.");
     }
 
     const char* mode = mode_item->valuestring;
@@ -141,7 +142,7 @@ char* tool_alarm(cJSON* args, void* user_data) {
     // 解析目标时间 HH:MM:SS
     int target_h, target_m, target_s;
     if (!parse_time_str(time_str, &target_h, &target_m, &target_s)) {
-        return strdup("Error: Invalid time format. Use HH:MM:SS");
+        return cJSON_strdup("Error: Invalid time format. Use HH:MM:SS");
     }
     tm_target.tm_hour = target_h;
     tm_target.tm_min = target_m;
@@ -187,7 +188,7 @@ char* tool_alarm(cJSON* args, void* user_data) {
         if (m) tm_target.tm_mon = m->valueint - 1;
         if (d) tm_target.tm_mday = d->valueint;
     } else {
-        return strdup("Error: Unknown mode.");
+        return cJSON_strdup("Error: Unknown mode.");
     }
 
     // 计算最终时间戳
@@ -195,7 +196,7 @@ char* tool_alarm(cJSON* args, void* user_data) {
     time_t target_ts = mktime(&tm_target);
     
     if (target_ts == -1) {
-        return strdup("Error: Failed to calculate target time.");
+        return cJSON_strdup("Error: Failed to calculate target time.");
     }
 
     double diff = difftime(target_ts, now);
@@ -206,7 +207,7 @@ char* tool_alarm(cJSON* args, void* user_data) {
     // 这里我们允许设置过去的时间，Scheduler 会立即触发。
 
     if (diff < 0) {
-        return strdup("Warning: Target time is in the past. Alarm will trigger immediately.");
+        return cJSON_strdup("Warning: Target time is in the past. Alarm will trigger immediately.");
     }
 
     scheduler_add_task((int)diff, task_desc);
@@ -217,5 +218,5 @@ char* tool_alarm(cJSON* args, void* user_data) {
     snprintf(buffer, sizeof(buffer), "Alarm set for %s (in %.0f seconds): '%s'", time_buf, diff, task_desc);
     
     LOG_I("[Tool:Alarm] %s", buffer);
-    return strdup(buffer);
+    return cJSON_strdup(buffer);
 }

@@ -45,7 +45,7 @@ int main() {
         if (result) {
             char *json_str = cJSON_Print(result);
             printf("Received: %s\n", json_str);
-            free(json_str);
+            cJSON_free(json_str);
         } else {
             printf("Received: NULL\n");
         }

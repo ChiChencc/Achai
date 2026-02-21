@@ -10,8 +10,7 @@ char* tool_alarm(cJSON* args, void* user_data);
 char* tool_load_history(cJSON* args, void* user_data);
 char* tool_my_add(cJSON* args, void* user_data);
 char* tool_query_kv_memory(cJSON* args, void* user_data);
-char* tool_iot_control(cJSON* args, void* user_data);
-char* tool_iot_subscribe(cJSON* args, void* user_data);
+
 
 // Register all available tools
 void tools_register_all(void) {
@@ -90,21 +89,5 @@ void tools_register_all(void) {
         NULL
     );
 
-    printf("[TOOL] iot_control\n");
-    tools_register(
-        "iot_control",
-        "Publish a message to a specific MQTT topic to control IoT devices.",
-        "[\"topic\", \"command\"]",
-        tool_iot_control,
-        NULL
-    );
 
-    printf("[TOOL] iot_subscribe\n");
-    tools_register(
-        "iot_subscribe",
-        "Subscribe to a specific MQTT topic to receive future messages from IoT devices or sensors. The messages will appear as 'User' input with the topic as source.",
-        "[\"topic\"]",
-        tool_iot_subscribe,
-        NULL
-    );
 }

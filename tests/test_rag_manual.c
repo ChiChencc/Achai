@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "utils/cJSON.h"
 #include "core/memory.h"
 #include "utils/logger.h"
 #include "utils/sqlite3.h"
@@ -27,7 +28,7 @@ void print_search_results(const char* json_str) {
         return;
     }
     printf("Results: %s\n", json_str);
-    free((void*)json_str);
+    cJSON_free((void*)json_str);
 }
 
 int main() {

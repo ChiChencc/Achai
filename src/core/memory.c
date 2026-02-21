@@ -395,7 +395,9 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
                         if (child->string) {
                             char* val_str = NULL;
                             if (cJSON_IsString(child)) {
-                                val_str = strdup(child->valuestring);
+                                size_t len = strlen(child->valuestring);
+                                val_str = (char*)cJSON_malloc(len + 1);
+                                if (val_str) strcpy(val_str, child->valuestring);
                             } else {
                                 val_str = cJSON_PrintUnformatted(child);
                             }
@@ -409,7 +411,7 @@ int memory_archive_chat(const MemoryMessage* messages, int count) {
                                     kv_count++;
                                 }
                                 sqlite3_reset(kv_stmt);
-                                free(val_str);
+                                cJSON_free(val_str);
                             }
                         }
                         child = child->next;
@@ -747,7 +749,7 @@ void memory_append_chat(const char* role, const char* content) {
     } else {
         LOG_ERROR("Failed to write history file: %s", path);
     }
-    free(json_str);
+    cJSON_free(json_str); // Use cJSON_free
     cJSON_Delete(root);
 }
 
@@ -875,7 +877,7 @@ int memory_check_and_archive(int threshold, int keep, int overlap) {
         fprintf(f, "%s", json_str);
         fclose(f);
     }
-    free(json_str);
+    cJSON_free(json_str); // Use cJSON_free
     
     cJSON_Delete(new_root);
     cJSON_Delete(root);

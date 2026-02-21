@@ -12,18 +12,18 @@ static char* resolve_path(const char* path) {
     
     // If absolute path, use as is
     if (path[0] == '/') {
-        return strdup(path);
+        return cJSON_strdup(path);
     }
     
     // If relative, prepend ACHAI_WORKSPACE
     const char* workspace = getenv("ACHAI_WORKSPACE");
     if (!workspace) {
         // Fallback to current directory if no workspace defined
-        return strdup(path);
+        return cJSON_strdup(path);
     }
     
     size_t len = strlen(workspace) + 1 + strlen(path) + 1;
-    char* full_path = malloc(len);
+    char* full_path = (char*)cJSON_malloc(len);
     if (!full_path) return NULL;
     
     snprintf(full_path, len, "%s/%s", workspace, path);
@@ -44,7 +44,7 @@ DEFINE_TOOL(read_file) {
     if (!fp) {
         char err_msg[256];
         snprintf(err_msg, sizeof(err_msg), "Failed to open file: %s", full_path);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR(err_msg);
     }
     
@@ -55,20 +55,20 @@ DEFINE_TOOL(read_file) {
     
     if (fsize < 0) {
         fclose(fp);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR("Failed to get file size.");
     }
     
     if (fsize > MAX_FILE_SIZE) {
         fclose(fp);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR("File too large (limit 1MB).");
     }
     
-    char* content = malloc(fsize + 1);
+    char* content = (char*)cJSON_malloc(fsize + 1);
     if (!content) {
         fclose(fp);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR("Memory allocation failed.");
     }
     
@@ -77,16 +77,16 @@ DEFINE_TOOL(read_file) {
         // It's possible for ftell to report more bytes than fread (e.g. CRLF vs LF on Windows, but this is Linux)
         // Or partial read error. We'll just null terminate what we got.
         if (ferror(fp)) {
-            free(content);
+            cJSON_free(content);
             fclose(fp);
-            free(full_path);
+            cJSON_free(full_path);
             RETURN_ERROR("Error reading file.");
         }
     }
     content[read_size] = '\0';
     
     fclose(fp);
-    free(full_path);
+    cJSON_free(full_path);
     
     return content;
 }

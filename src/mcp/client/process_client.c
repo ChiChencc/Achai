@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include "mcp/client/process_client.h"
 #include "mcp/common/protocol.h"
+#include "utils/cJSON.h"
 #include "utils/logger.h"
 
 McpProcessClient* mcp_process_client_create(const char* command, char* const args[], const char* cwd, char* const env[]) {
@@ -36,12 +37,12 @@ cJSON* mcp_process_client_call(McpProcessClient* client, const char* method, cJS
     size_t req_len = strlen(req_str);
     char* full_req = malloc(req_len + 2);
     if (!full_req) {
-        free(req_str);
+        cJSON_free(req_str); // Use cJSON_free because req_str was allocated via cJSON_Print
         return NULL;
     }
     strcpy(full_req, req_str);
     strcat(full_req, "\n");
-    free(req_str);
+    cJSON_free(req_str); // Use cJSON_free
     
     if (mcp_transport_write(client->transport, full_req, strlen(full_req)) == -1) {
         LOG_E("Failed to send request: %s", method);
@@ -90,7 +91,7 @@ cJSON* mcp_process_client_call(McpProcessClient* client, const char* method, cJS
                 if (error) {
                     char* err_str = cJSON_Print(error);
                     LOG_E("MCP Error: %s", err_str);
-                    free(err_str);
+                    cJSON_free(err_str);
                     cJSON_Delete(error);
                     cJSON_Delete(json);
                     return NULL;
@@ -131,6 +132,6 @@ void mcp_process_client_notify(McpProcessClient* client, const char* method, cJS
         strcat(full, "\n");
         mcp_transport_write(client->transport, full, len + 1);
         free(full);
-        free(str);
+        cJSON_free(str); // Use cJSON_free
     }
 }

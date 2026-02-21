@@ -80,6 +80,8 @@ list(REMOVE_ITEM SRC_FILES "${CMAKE_SOURCE_DIR}/src/test_mqtt.c")
 
 # Suppress warnings for sqlite3 and sqlite-vec
 set_source_files_properties(src/utils/sqlite3.c PROPERTIES COMPILE_FLAGS "-w")
+set_source_files_properties(src/utils/mempool.c PROPERTIES COMPILE_FLAGS "-Wall -Wextra")
+set_source_files_properties(src/utils/strpool.c PROPERTIES COMPILE_FLAGS "-Wall -Wextra")
 
 # 自动检测目标架构并启用对应的 SIMD 加速
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")

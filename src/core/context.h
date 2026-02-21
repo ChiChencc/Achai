@@ -24,6 +24,7 @@ typedef struct ReActItem {
 typedef struct ChatMessage {
     char* role;    // "User" or "AI"
     char* content;
+    char* sanitized_content; // Pre-sanitized content to avoid reallocation
     struct ChatMessage* next;
 } ChatMessage;
 
@@ -76,6 +77,7 @@ void context_add_chat_message(AgentContext* ctx, const char* role, const char* c
 void context_clear_chat_history(AgentContext* ctx);
 
 // Serialization (Convert to Prompt String)
-char* context_to_prompt(const AgentContext* ctx);
+// Now returns SDS directly to avoid extra copy. Caller must use sdsfree.
+sds context_to_prompt(const AgentContext* ctx, sds buffer);
 
 #endif // CORE_CONTEXT_H

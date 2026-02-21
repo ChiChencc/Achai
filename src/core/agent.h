@@ -5,6 +5,18 @@
 #include "../network/llm_client.h"
 #include "../utils/thread_pool.h"
 
+// Agent Event Types
+typedef enum {
+    AGENT_EVENT_LLM_RESPONSE,
+    AGENT_EVENT_TOOL_RESULT
+} AgentEventType;
+
+// Agent Event Structure
+typedef struct {
+    AgentEventType type;
+    void* data; // LLMResponse* or char* (tool results string)
+} AgentEvent;
+
 // Agent States
 typedef enum {
     AGENT_STATE_IDLE,
@@ -31,6 +43,9 @@ typedef struct {
     
     // Current step tracking
     int current_step;
+
+    // Reusable prompt buffer
+    sds prompt_buffer;
 } Agent;
 
 // Lifecycle

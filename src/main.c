@@ -11,9 +11,11 @@
 #include "utils/logger.h"
 #include "utils/env_loader.h"
 #include "utils/bootstrap.h"
+#include "utils/json_allocator.h"
 #include "core/memory.h"
 #include "mcp/manager/manager.h"
 #include "tools/tools.h"
+#include "core/task_queue.h"
 
 int main(int argc, char* argv[]) {
     printf("...........................\n");
@@ -29,9 +31,21 @@ int main(int argc, char* argv[]) {
 
     // 初始化日志
     logger_init();
+
+    // 初始化 JSON Allocator (接管 cJSON 内存分配)
+    json_allocator_init();
+    cJSON_Hooks hooks = {
+        .malloc_fn = json_malloc,
+        .free_fn = json_free
+    };
+    cJSON_InitHooks(&hooks);
     
     // 3. 初始化 Native 工具 (最先注册)
     tools_init();
+
+    // 初始化任务队列
+    TaskQueue task_queue;
+    task_queue_init(&task_queue);
 
     // 初始化 MCP (注册 MCP 工具到工具表)
     // 默认不指定配置文件，让 mcp_manager_init 内部处理环境变量
@@ -201,7 +215,8 @@ int main(int argc, char* argv[]) {
                 if (agent_handle_input(agent, "System Event", task_input) == 0) {
                     // Task submitted
                 } else {
-                    printf("Achai: Busy.\n");
+                    printf("Achai: Busy. Queuing timer task...\n");
+                    task_queue_push(&task_queue, "System Event", task_input);
                 }
                 
                 if (task->prompt) free(task->prompt);
@@ -228,8 +243,24 @@ int main(int argc, char* argv[]) {
                     free(response);
                     
                     if (is_final) {
-                        printf(">>> ");
-                        fflush(stdout);
+                        // Check if there are queued tasks
+                        if (!task_queue_is_empty(&task_queue)) {
+                            char* q_source = NULL;
+                            char* q_content = NULL;
+                            if (task_queue_pop(&task_queue, &q_source, &q_content)) {
+                                printf("\n[Queue] Processing queued task from %s\n", q_source);
+                                if (agent_handle_input(agent, q_source, q_content) == 0) {
+                                    // Submitted successfully
+                                } else {
+                                    LOG_E("Failed to submit queued task from %s", q_source);
+                                }
+                                free(q_source);
+                                free(q_content);
+                            }
+                        } else {
+                            printf(">>> ");
+                            fflush(stdout);
+                        }
                     }
                 }
                 // If NULL, do nothing, agent is still running internally
@@ -244,8 +275,9 @@ int main(int argc, char* argv[]) {
                     if (agent_handle_input(agent, msg.source, msg.content) == 0) {
                         // Task submitted
                     } else {
-                        printf("Achai: Busy.\n");
-                        mqtt_publish(topic_out, "System: Agent is busy.", 1);
+                        printf("Achai: Busy. Queuing task from %s...\n", msg.source);
+                        task_queue_push(&task_queue, msg.source, msg.content);
+                        mqtt_publish(topic_out, "System: Agent is busy. Task queued.", 1);
                     }
                 }
             }
@@ -271,7 +303,8 @@ int main(int argc, char* argv[]) {
                 if (agent_handle_input(agent, "User", input_buf) == 0) {
                     // Task submitted
                 } else {
-                    printf("Achai: Busy thinking...\n");
+                    printf("Achai: Busy. Queuing user task...\n");
+                    task_queue_push(&task_queue, "User", input_buf);
                     printf(">>> ");
                     fflush(stdout);
                 }
@@ -283,6 +316,7 @@ int main(int argc, char* argv[]) {
     scheduler_cleanup();
     agent_free(agent);
     memory_cleanup();
+    json_allocator_cleanup();
     logger_cleanup(); // Close log file
     return 0;
 }

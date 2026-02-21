@@ -34,6 +34,15 @@ typedef struct {
 
 // --- Helper Functions ---
 
+// Helper to duplicate string using cJSON allocator (required for compatibility with agent's cJSON_free)
+static char* mcp_strdup(const char* s) {
+    if (!s) return NULL;
+    size_t len = strlen(s) + 1;
+    char* copy = (char*)cJSON_malloc(len);
+    if (copy) memcpy(copy, s, len);
+    return copy;
+}
+
 // Extract text content from MCP result JSON
 // Input: "result" object (cJSON)
 // Output: allocated string (caller must free)
@@ -46,7 +55,7 @@ static char* extract_text_content(cJSON *result) {
         if (item) {
             cJSON *text = cJSON_GetObjectItem(item, "text");
             if (cJSON_IsString(text) && text->valuestring) {
-                return strdup(text->valuestring);
+                return mcp_strdup(text->valuestring);
             }
         }
     }
@@ -93,7 +102,7 @@ static int mcp_server_handshake(McpServerContext *ctx) {
 
 static char* mcp_tool_proxy(cJSON* args, void* user_data) {
     ToolProxyData *data = (ToolProxyData *)user_data;
-    if (!data || !data->server) return strdup("Error: Internal tool configuration error");
+    if (!data || !data->server) return mcp_strdup("Error: Internal tool configuration error");
 
     McpServerContext *ctx = data->server;
     char *final_output = NULL;
@@ -153,16 +162,16 @@ static char* mcp_tool_proxy(cJSON* args, void* user_data) {
             }
         }
         
-        free(json_str);
+        cJSON_free(json_str);
         
         if (!response) {
-            return strdup("Error: Failed to send request to MCP server");
+            return mcp_strdup("Error: Failed to send request to MCP server");
         }
         
         cJSON *resp_json = cJSON_Parse(response);
         free(response);
         
-        if (!resp_json) return strdup("Error: Invalid JSON response from MCP server");
+        if (!resp_json) return mcp_strdup("Error: Invalid JSON response from MCP server");
         
         cJSON *result = cJSON_GetObjectItem(resp_json, "result");
         if (result) {
@@ -173,7 +182,7 @@ static char* mcp_tool_proxy(cJSON* args, void* user_data) {
                 cJSON *msg = cJSON_GetObjectItem(error, "message");
                 if (cJSON_IsString(msg)) {
                     sds err_msg = sdscatprintf(sdsempty(), "Error from MCP: %s", msg->valuestring);
-                    final_output = strdup(err_msg);
+                    final_output = mcp_strdup(err_msg);
                     sdsfree(err_msg);
                 }
             }
@@ -211,11 +220,11 @@ static char* mcp_tool_proxy(cJSON* args, void* user_data) {
             final_output = extract_text_content(result);
             cJSON_Delete(result);
         } else {
-            final_output = strdup("Error: Tool call failed or returned error");
+            final_output = mcp_strdup("Error: Tool call failed or returned error");
         }
     }
 
-    return final_output ? final_output : strdup("Error: No content in MCP response");
+    return final_output ? final_output : mcp_strdup("Error: No content in MCP response");
 }
 
 // --- Discovery ---
@@ -304,7 +313,7 @@ static void discover_tools(McpServerContext *ctx) {
                     data
                 );
                 
-                free(schema_str);
+                cJSON_free(schema_str);
                 tool_count++;
             }
         }

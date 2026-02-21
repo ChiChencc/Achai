@@ -9,17 +9,17 @@ static char* resolve_path(const char* path) {
     
     // If absolute path, use as is
     if (path[0] == '/') {
-        return strdup(path);
+        return cJSON_strdup(path);
     }
     
     // If relative, prepend ACHAI_WORKSPACE
     const char* workspace = getenv("ACHAI_WORKSPACE");
     if (!workspace) {
-        return strdup(path);
+        return cJSON_strdup(path);
     }
     
     size_t len = strlen(workspace) + 1 + strlen(path) + 1;
-    char* full_path = malloc(len);
+    char* full_path = cJSON_malloc(len);
     if (!full_path) return NULL;
     
     snprintf(full_path, len, "%s/%s", workspace, path);
@@ -41,18 +41,18 @@ DEFINE_TOOL(write_file) {
     if (!fp) {
         char err_msg[256];
         snprintf(err_msg, sizeof(err_msg), "Failed to open file for writing: %s", full_path);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR(err_msg);
     }
     
     if (fputs(content, fp) == EOF) {
         fclose(fp);
-        free(full_path);
+        cJSON_free(full_path);
         RETURN_ERROR("Failed to write content to file.");
     }
     
     fclose(fp);
-    free(full_path);
+    cJSON_free(full_path);
     
     RETURN_STRING("Success");
 }

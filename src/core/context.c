@@ -2,14 +2,31 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
+#include <pthread.h>
 #include "context.h"
 #include "utils/sds.h"
+#include "utils/mempool.h"
+#include "utils/strpool.h"
 
 #include "../utils/logger.h"
+
+static MemPool react_pool;
+static MemPool chat_pool;
+static pthread_once_t pool_init_once = PTHREAD_ONCE_INIT;
+
+static void init_context_pools(void) {
+    // Initialize pools with chunk capacity of 256
+    mempool_init(&react_pool, sizeof(ReActItem), 256);
+    mempool_init(&chat_pool, sizeof(ChatMessage), 256);
+    strpool_init(1024); // Init string pool with capacity for 1024 short strings
+    LOG_I("Context memory pools and string pool initialized");
+}
 
 // --- Initialization & Cleanup ---
 
 AgentContext* context_init(void) {
+    pthread_once(&pool_init_once, init_context_pools);
+
     AgentContext* ctx = (AgentContext*)malloc(sizeof(AgentContext));
     if (ctx) {
         ctx->system_prompt = NULL;
@@ -34,24 +51,8 @@ void context_free(AgentContext* ctx) {
     if (ctx->last_tool_result) free(ctx->last_tool_result);
     if (ctx->task_status) free(ctx->task_status);
 
-    // Free ReAct history
-    ReActItem* react = ctx->react_history;
-    while (react) {
-        ReActItem* next = react->next;
-        if (react->content) free(react->content);
-        free(react);
-        react = next;
-    }
-
-    // Free Chat history
-    ChatMessage* chat = ctx->chat_history;
-    while (chat) {
-        ChatMessage* next = chat->next;
-        if (chat->role) free(chat->role);
-        if (chat->content) free(chat->content);
-        free(chat);
-        chat = next;
-    }
+    context_clear_react_history(ctx);
+    context_clear_chat_history(ctx);
 
     free(ctx);
 }
@@ -96,11 +97,11 @@ void context_set_step_info(AgentContext* ctx, int current, int max) {
 void context_add_react_step(AgentContext* ctx, ReActItemType type, const char* content) {
     if (!ctx || !content) return;
 
-    ReActItem* item = (ReActItem*)malloc(sizeof(ReActItem));
+    ReActItem* item = (ReActItem*)mempool_alloc(&react_pool);
     if (!item) return;
 
     item->type = type;
-    item->content = strdup(content);
+    item->content = strpool_alloc(content); // Use string pool
     item->next = NULL;
 
     // Add to tail
@@ -118,8 +119,8 @@ void context_clear_react_history(AgentContext* ctx) {
     ReActItem* react = ctx->react_history;
     while (react) {
         ReActItem* next = react->next;
-        if (react->content) free(react->content);
-        free(react);
+        if (react->content) strpool_free(react->content); // Free from pool
+        mempool_free(&react_pool, react);
         react = next;
     }
     ctx->react_history = NULL;
@@ -141,16 +142,51 @@ void context_set_task_status(AgentContext* ctx, const char* status) {
     ctx->task_status = status ? strdup(status) : NULL;
 }
 
+// --- Helper ---
+
+static char* sanitize_chat_content(const char* content) {
+    if (!content) return NULL;
+
+    // Simple strategy: Replace "User:" with "User_:" and "AI:" with "AI_:"
+    sds safe_content = sdsempty();
+    const char* p = content;
+    const char* next_user = strstr(p, "User:");
+    const char* next_ai = strstr(p, "AI:");
+
+    while (*p) {
+        if (p == next_user) {
+            safe_content = sdscat(safe_content, "User_:");
+            p += 5;
+            next_user = strstr(p, "User:");
+            if (next_ai && next_ai < p) next_ai = strstr(p, "AI:");
+        } else if (p == next_ai) {
+            safe_content = sdscat(safe_content, "AI_:");
+            p += 3;
+            next_ai = strstr(p, "AI:");
+            if (next_user && next_user < p) next_user = strstr(p, "User:");
+        } else {
+            safe_content = sdscatlen(safe_content, p, 1);
+            p++;
+        }
+    }
+
+    // Convert sds to standard C string
+    char* result = strdup(safe_content);
+    sdsfree(safe_content);
+    return result;
+}
+
 // --- Chat History Management ---
 
 void context_add_chat_message(AgentContext* ctx, const char* role, const char* content) {
     if (!ctx || !role || !content) return;
 
-    ChatMessage* msg = (ChatMessage*)malloc(sizeof(ChatMessage));
+    ChatMessage* msg = (ChatMessage*)mempool_alloc(&chat_pool);
     if (!msg) return;
 
-    msg->role = strdup(role);
-    msg->content = strdup(content);
+    msg->role = strpool_alloc(role); // Use string pool for role (always short)
+    msg->content = strpool_alloc(content); // Try string pool for content
+    msg->sanitized_content = sanitize_chat_content(content); // This one is SDS->dup, might be long, keep heap for now or optimize later
     msg->next = NULL;
 
     // Add to tail
@@ -168,9 +204,10 @@ void context_clear_chat_history(AgentContext* ctx) {
     ChatMessage* chat = ctx->chat_history;
     while (chat) {
         ChatMessage* next = chat->next;
-        if (chat->role) free(chat->role);
-        if (chat->content) free(chat->content);
-        free(chat);
+        if (chat->role) strpool_free(chat->role);
+        if (chat->content) strpool_free(chat->content);
+        if (chat->sanitized_content) free(chat->sanitized_content);
+        mempool_free(&chat_pool, chat);
         chat = next;
     }
     ctx->chat_history = NULL;
@@ -178,10 +215,11 @@ void context_clear_chat_history(AgentContext* ctx) {
 
 // --- Serialization ---
 
-sds context_to_prompt(const AgentContext* ctx) {
+sds context_to_prompt(const AgentContext* ctx, sds buffer) {
     if (!ctx) return NULL;
 
-    sds prompt = sdsempty();
+    sds prompt = buffer ? buffer : sdsempty();
+    sdsclear(prompt);
 
     // 1. <sys>
     if (ctx->system_prompt) {
@@ -210,47 +248,8 @@ sds context_to_prompt(const AgentContext* ctx) {
             prompt = sdscat(prompt, msg->role);
             prompt = sdscat(prompt, ": ");
             
-            // Sanitization: Escape "User:" and "AI:" in content to prevent prompt injection
-            char* sanitized = strdup(msg->content);
-            if (sanitized) {
-                // Simple strategy: Replace "User:" with "User_:" and "AI:" with "AI_:"
-                // A more robust way is to replace all newlines with "\n" but that hurts readability.
-                // We only care if they appear at the start of a line.
-                
-                // Since we can't easily do regex replace in C without library, 
-                // we will just replace substrings "User:" -> "User_:" and "AI:" -> "AI_:" globally.
-                // This is safe enough.
-                
-                // Helper to replace substring
-                // Note: sds has sdscatrepr which escapes everything, but we want readability.
-                // Let's manually replace.
-                
-                sds safe_content = sdsempty();
-                char* p = sanitized;
-                char* next_user = strstr(p, "User:");
-                char* next_ai = strstr(p, "AI:");
-                
-                while (*p) {
-                    if (p == next_user) {
-                        safe_content = sdscat(safe_content, "User_:");
-                        p += 5;
-                        next_user = strstr(p, "User:");
-                        // Update next_ai pointer if it was after
-                        if (next_ai && next_ai < p) next_ai = strstr(p, "AI:"); 
-                    } else if (p == next_ai) {
-                        safe_content = sdscat(safe_content, "AI_:");
-                        p += 3;
-                        next_ai = strstr(p, "AI:");
-                        if (next_user && next_user < p) next_user = strstr(p, "User:");
-                    } else {
-                        safe_content = sdscatlen(safe_content, p, 1);
-                        p++;
-                    }
-                }
-                
-                prompt = sdscat(prompt, safe_content);
-                sdsfree(safe_content);
-                free(sanitized);
+            if (msg->sanitized_content) {
+                prompt = sdscat(prompt, msg->sanitized_content);
             } else {
                 prompt = sdscat(prompt, msg->content);
             }
