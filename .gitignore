@@ -8,6 +8,9 @@
 !CMakeLists.txt
 !README.md
 !.gitignore
+!AGENTS.md
+!build.sh
+!build_arm.sh
 
 # Whitelist src, cmake, include, skills, third_party, tests directory and everything inside it
 !src/**
