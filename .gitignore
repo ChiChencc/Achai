@@ -30,12 +30,27 @@ build_arm/
 build_arm_deps/
 cmake-build-*/
 
-# Ignore runtime data
-/workspace/
-/memory/
+# Ignore runtime data (keep directories)
+/workspace/*
+!/workspace/.keep
+
+/memory/*
+!/memory/.keep
+
+/logs/*
+!/logs/.keep
+
 /models/*
+!/models/.keep
 !/models/embedding/
-/logs/
+
+/models/embedding/*
+!/models/embedding/.keep
+!/models/embedding/bge-small-zh-v1.5-f32.gguf
+
+/prompt/*
+!/prompt/.keep
+
 .env
 
 # OS specific

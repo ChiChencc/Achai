@@ -256,6 +256,10 @@ Achai 启动后会自动连接配置的 MQTT Broker。
     *   `tool_list.c`: 工具注册列表
 *   `skills/`: 技能定义文件 (Markdown 格式)
 *   `workspace/`: Agent 运行时产生的文件存储位置
+*   `memory/`: 长期记忆数据库存放位置
+*   `prompt/`: 系统提示词模板存放位置
+*   `logs/`: 运行时日志存放位置
+*   `models/`: 本地模型存放位置 (需自行下载模型文件)
 *   `AGENTS.md`: 详细的开发与架构文档
 
 ## 🛠️ 如何添加新工具 (How to Add Tools)
