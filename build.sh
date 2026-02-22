@@ -81,7 +81,7 @@ LLM_PROVIDER=volcengine
 LLM_MODEL_ID=doubao-1-5-pro-32k-250115
 
 # Provider API Keys
-VOLCENGINE_API_KEY=65a2dd7c-cf5b-4609-8d65-23777b56b078
+VOLCENGINE_API_KEY=volcengine_api_key_here
 
 # Logger Configuration
 ACHAI_LOGGER=2
@@ -105,9 +105,9 @@ ACHAI_EMBEDDING_MODEL=./models/embedding/bge-small-zh-v1.5-f32.gguf
 # MQTT Configuration
 MQTT_HOST=broker.emqx.io
 MQTT_PORT=1883
-MQTT_CLIENT_ID=achai_client_public_test_1771171731
-MQTT_TOPIC_IN=achai/chat/in
-MQTT_TOPIC_OUT=achai/chat/out
+MQTT_CLIENT_ID=achai_client_local_$(date +%s)  # 自动生成客户端ID
+MQTT_TOPIC_IN=achai/chat/in$(date +%s)
+MQTT_TOPIC_OUT=achai/chat/out$(date +%s)
 # MQTT_USERNAME=your_username
 # MQTT_PASSWORD=your_password
 
