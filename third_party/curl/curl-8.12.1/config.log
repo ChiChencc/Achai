@@ -1579,7 +1579,7 @@ configure:26706: $? = 0
 configure:26709: result: yes
 configure:26725: checking for SSL_set_quic_use_legacy_codepoint
 configure:26725: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/cc7CDHdm.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccwciC7i.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `SSL_set_quic_use_legacy_codepoint'
 collect2: error: ld returned 1 exit status
 configure:26725: $? = 1
@@ -1700,7 +1700,7 @@ configure:28564: checking CA cert bundle path to embed in the curl tool
 configure:28589: result: no
 configure:28929: checking for library containing gsasl_init
 configure:28959: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/cc37Mla1.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccjUkKL5.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `gsasl_init'
 collect2: error: ld returned 1 exit status
 configure:28959: $? = 1
@@ -6265,7 +6265,7 @@ configure:41337: checking for sys/types.h
 configure:41337: result: yes
 configure:41354: checking if sigsetjmp can be linked
 configure:41383: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccql9H6k.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccccVauK.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `sigsetjmp'
 collect2: error: ld returned 1 exit status
 configure:41383: $? = 1
@@ -7273,7 +7273,7 @@ configure:42836: $? = 0
 configure:42836: result: yes
 configure:42842: checking for getpass_r
 configure:42842: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccUOqnRv.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccXbcwMV.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `getpass_r'
 collect2: error: ld returned 1 exit status
 configure:42842: $? = 1
@@ -7509,7 +7509,7 @@ configure:42872: $? = 0
 configure:42872: result: yes
 configure:42878: checking for mach_absolute_time
 configure:42878: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccIVPzFK.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/cccr852q.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `mach_absolute_time'
 collect2: error: ld returned 1 exit status
 configure:42878: $? = 1
@@ -7750,7 +7750,7 @@ configure:42908: $? = 0
 configure:42908: result: yes
 configure:42914: checking for setmode
 configure:42914: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/cctcjBgm.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccF6fNJn.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `setmode'
 collect2: error: ld returned 1 exit status
 configure:42914: $? = 1
@@ -8042,7 +8042,7 @@ configure:43098: checking if strcasecmp might be used
 configure:43104: result: yes
 configure:43123: checking if strcmpi can be linked
 configure:43152: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccP52Nno.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/cczDRPs1.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `strcmpi'
 collect2: error: ld returned 1 exit status
 configure:43152: $? = 1
@@ -8280,7 +8280,7 @@ configure:43248: checking if strcmpi might be used
 configure:43261: result: no
 configure:43273: checking if stricmp can be linked
 configure:43302: aarch64-linux-gnu-gcc -o conftest -Werror-implicit-function-declaration -O2 -Wno-system-headers  -D_GNU_SOURCE -I/home/chichen/achai/build_arm_deps/include -I/home/chichen/achai/build_arm_deps/include   -L/home/chichen/achai/build_arm_deps/lib -L/home/chichen/achai/build_arm_deps/lib  conftest.c -lssl -lcrypto -lssl -lcrypto  -lz  >&5
-/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccP6lrQ1.o: in function `main':
+/usr/lib/gcc-cross/aarch64-linux-gnu/13/../../../../aarch64-linux-gnu/bin/ld: /tmp/ccFivsIt.o: in function `main':
 conftest.c:(.text.startup+0x8): undefined reference to `stricmp'
 collect2: error: ld returned 1 exit status
 configure:43302: $? = 1

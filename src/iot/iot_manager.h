@@ -15,6 +15,10 @@ int iot_process_message(const char* topic, const char* payload);
 // Returns 0 on success, -1 on validation error
 int iot_normalize_value(const IoTDevice* dev, const char* raw_value, char* out_buffer, size_t out_size);
 
+// Subscribe to all readable IoT topics
+// Should be called after MQTT connection is established
+void iot_subscribe_all(void);
+
 // Shutdown
 void iot_cleanup(void);
 

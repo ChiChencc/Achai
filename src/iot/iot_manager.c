@@ -96,17 +96,26 @@ int iot_init(void) {
     }
     
     if (mqtt_is_connected()) {
-        for (int i = 0; i < count; i++) {
-            if (devices[i].access == IOT_ACCESS_READ) {
-                mqtt_subscribe(devices[i].topic, 1);
-                LOG_I("[IoT] Subscribed to %s (%s)", devices[i].topic, devices[i].name);
-            }
-        }
+        iot_subscribe_all();
     } else {
         LOG_W("[IoT] MQTT not connected. Subscriptions will be handled on reconnect.");
     }
 
     return 0;
+}
+
+void iot_subscribe_all(void) {
+    int count = 0;
+    const IoTDevice* devices = iot_config_get_all_devices(&count);
+    
+    if (!mqtt_is_connected()) return;
+
+    for (int i = 0; i < count; i++) {
+        if (devices[i].access == IOT_ACCESS_READ) {
+            mqtt_subscribe(devices[i].topic, 1);
+            LOG_I("[IoT] Subscribed to %s (%s)", devices[i].topic, devices[i].name);
+        }
+    }
 }
 
 #include <ctype.h>

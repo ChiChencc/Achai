@@ -126,6 +126,7 @@ int main(int argc, char* argv[]) {
                    getenv("MQTT_PORT") ? getenv("MQTT_PORT") : "1883",
                    getenv("MQTT_CLIENT_ID") ? getenv("MQTT_CLIENT_ID") : "achai_client");
             mqtt_subscribe(topic_in, 1);
+            iot_subscribe_all();
         } else {
             LOG_E("[Main] Failed to connect to MQTT broker. Running in offline mode.");
             printf("[MQTT] Connection Failed (Offline Mode)\n");
@@ -201,6 +202,7 @@ int main(int argc, char* argv[]) {
         if (mqtt_check_reconnect() == 1) {
             printf("[MQTT] Reconnected\n");
             mqtt_subscribe(topic_in, 1);
+            iot_subscribe_all();
         }
 
         fd_set readfds;
