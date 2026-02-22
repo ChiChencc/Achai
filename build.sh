@@ -54,6 +54,96 @@ make -j${JOBS}
 
 echo "=============================================================================="
 echo "编译完成!"
-echo "可执行文件: ${PROJECT_ROOT}/${BUILD_DIR}/Achai"
-echo "运行命令: ./${BUILD_DIR}/Achai"
+
+# 创建 Achai_run 文件夹
+RUN_DIR="${PROJECT_ROOT}/Achai_run"
+echo "正在创建运行目录: ${RUN_DIR}..."
+mkdir -p "${RUN_DIR}"
+
+# 移动可执行文件
+if [ -f "${PROJECT_ROOT}/${BUILD_DIR}/Achai" ]; then
+    echo "正在移动可执行文件..."
+    cp "${PROJECT_ROOT}/${BUILD_DIR}/Achai" "${RUN_DIR}/"
+    chmod +x "${RUN_DIR}/Achai"
+else
+    echo "错误: 未找到可执行文件 Achai"
+    exit 1
+fi
+
+# 自动创建 .env 文件 (如果不存在)
+ENV_FILE="${RUN_DIR}/.env"
+if [ ! -f "${ENV_FILE}" ]; then
+    echo "正在生成默认 .env 文件..."
+    cat > "${ENV_FILE}" <<EOF
+# LLM Configuration
+# Default Provider (Optional if using CLI args)
+LLM_PROVIDER=volcengine
+LLM_MODEL_ID=doubao-1-5-pro-32k-250115
+
+# Provider API Keys
+VOLCENGINE_API_KEY=65a2dd7c-cf5b-4609-8d65-23777b56b078
+
+# Logger Configuration
+ACHAI_LOGGER=2
+ACHAI_LOG_TO_CONSOLE=0
+
+# Agent Configuration
+ACHAI_MAX_STEPS=10
+
+# Memory Configuration
+ACHAI_MEMORY_ARCHIVE_THRESHOLD=25
+ACHAI_MEMORY_ARCHIVE_CONTEXT=5
+
+ACHAI_SYSTEM_PROMPT_PATH=./prompt/system_prompt.md
+
+# Chat Configuration
+ACHAI_CHAT_HISTORY_LIMIT=10
+
+# Embedding Configuration
+ACHAI_EMBEDDING_MODEL=./models/embedding/bge-small-zh-v1.5-f32.gguf
+
+# MQTT Configuration
+MQTT_HOST=broker.emqx.io
+MQTT_PORT=1883
+MQTT_CLIENT_ID=achai_client_public_test_1771171731
+MQTT_TOPIC_IN=achai/chat/in
+MQTT_TOPIC_OUT=achai/chat/out
+# MQTT_USERNAME=your_username
+# MQTT_PASSWORD=your_password
+
+# MCP Configuration
+EOF
+    echo ".env 文件已创建: ${ENV_FILE}"
+else
+    echo ".env 文件已存在，跳过创建。"
+fi
+
+# 复制 prompt 和 models 目录结构 (如果是相对路径引用)
+# 这里我们假设用户希望是一个独立的运行包
+echo "正在准备运行环境..."
+mkdir -p "${RUN_DIR}/prompt"
+if [ -f "${PROJECT_ROOT}/prompt/system_prompt.md" ]; then
+    cp "${PROJECT_ROOT}/prompt/system_prompt.md" "${RUN_DIR}/prompt/"
+fi
+
+mkdir -p "${RUN_DIR}/models/embedding"
+# 复制 Embedding 模型 (如果源文件存在且目标文件不存在)
+SRC_EMBEDDING="${PROJECT_ROOT}/models/embedding/bge-small-zh-v1.5-f32.gguf"
+DST_EMBEDDING="${RUN_DIR}/models/embedding/bge-small-zh-v1.5-f32.gguf"
+
+if [ -f "${SRC_EMBEDDING}" ]; then
+    if [ ! -f "${DST_EMBEDDING}" ]; then
+        echo "正在复制 Embedding 模型..."
+        cp "${SRC_EMBEDDING}" "${DST_EMBEDDING}"
+    else
+        echo "Embedding 模型已存在，跳过复制。"
+    fi
+else
+    echo "警告: 源 Embedding 模型未找到 (${SRC_EMBEDDING})，请手动下载或放置。"
+fi
+
+echo "=============================================================================="
+echo "构建与部署完成!"
+echo "运行目录: ${RUN_DIR}"
+echo "进入目录运行: cd ${RUN_DIR} && ./Achai"
 echo "=============================================================================="

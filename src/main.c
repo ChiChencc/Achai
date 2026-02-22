@@ -8,6 +8,7 @@
 #include "core/scheduler.h"
 #include "core/ipc.h"
 #include "network/mqtt_client.h"
+#include "network/connectivity.h"
 #include "utils/logger.h"
 #include "utils/env_loader.h"
 #include "utils/bootstrap.h"
@@ -16,6 +17,19 @@
 #include "mcp/manager/manager.h"
 #include "tools/tools.h"
 #include "core/task_queue.h"
+#include "iot/iot_manager.h"
+
+#include <ctype.h>
+
+// Helper to convert string to uppercase
+static char* to_upper_string(const char* str) {
+    if (!str) return NULL;
+    char* upper = strdup(str);
+    for (int i = 0; upper[i]; i++) {
+        upper[i] = toupper(upper[i]);
+    }
+    return upper;
+}
 
 int main(int argc, char* argv[]) {
     printf("...........................\n");
@@ -32,6 +46,13 @@ int main(int argc, char* argv[]) {
     // 初始化日志
     logger_init();
 
+    // 检查网络连接
+    if (check_internet_connection() != 0) {
+        LOG_E("No internet connection detected. Please check your network settings.");
+        printf("Error: No internet connection detected. Exiting...\n");
+        return 1;
+    }
+
     // 初始化 JSON Allocator (接管 cJSON 内存分配)
     json_allocator_init();
     cJSON_Hooks hooks = {
@@ -39,6 +60,11 @@ int main(int argc, char* argv[]) {
         .free_fn = json_free
     };
     cJSON_InitHooks(&hooks);
+
+    // 初始化 IoT 模块 (必须在 tools_init 之前)
+    if (iot_init() != 0) {
+        LOG_W("[Main] IoT init failed.");
+    }
     
     // 3. 初始化 Native 工具 (最先注册)
     tools_init();
@@ -135,8 +161,12 @@ int main(int argc, char* argv[]) {
 
     const LLMConfig* config = llm_get_config();
     if (!config->api_key) {
+        char* provider_upper = to_upper_string(config->provider ? config->provider : "PROVIDER");
+        
         fprintf(stderr, "Error: Missing API Key for provider '%s'.\n", config->provider ? config->provider : "unknown");
-        fprintf(stderr, "Please set %s_API_KEY in .env or environment.\n", config->provider ? config->provider : "PROVIDER");
+        fprintf(stderr, "Please set %s_API_KEY in .env or environment.\n", provider_upper);
+        
+        if (provider_upper) free(provider_upper);
         return 1;
     }
     
@@ -272,12 +302,18 @@ int main(int argc, char* argv[]) {
                 if (ipc_read_msg(&msg) > 0) {
                     printf("\n[MQTT] Message Topic: %s\nPayload: %s\n", msg.source, msg.content);
                     
-                    if (agent_handle_input(agent, msg.source, msg.content) == 0) {
-                        // Task submitted
+                    // 检查是否为 IoT 消息
+                    if (iot_process_message(msg.source, msg.content)) {
+                        printf("[IoT] Data updated for %s\n", msg.source);
                     } else {
-                        printf("Achai: Busy. Queuing task from %s...\n", msg.source);
-                        task_queue_push(&task_queue, msg.source, msg.content);
-                        mqtt_publish(topic_out, "System: Agent is busy. Task queued.", 1);
+                        // 普通对话消息
+                        if (agent_handle_input(agent, msg.source, msg.content) == 0) {
+                            // Task submitted
+                        } else {
+                            printf("Achai: Busy. Queuing task from %s...\n", msg.source);
+                            task_queue_push(&task_queue, msg.source, msg.content);
+                            mqtt_publish(topic_out, "System: Agent is busy. Task queued.", 1);
+                        }
                     }
                 }
             }
@@ -314,6 +350,7 @@ int main(int argc, char* argv[]) {
 
     mcp_manager_cleanup();
     scheduler_cleanup();
+    iot_cleanup();
     agent_free(agent);
     memory_cleanup();
     json_allocator_cleanup();

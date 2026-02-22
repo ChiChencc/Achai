@@ -1,60 +1,31 @@
 # Ignore everything
 *
 
-# But descend into directories
-!*/
+# Unignore .gitignore
+!.gitignore
 
-# Whitelist files in root
+# Whitelist specific files
+!build_arm.sh
+!build.sh
 !CMakeLists.txt
 !README.md
-!.gitignore
-!AGENTS.md
-!build.sh
-!build_arm.sh
 
-# Whitelist src, cmake, include, skills, third_party, tests directory and everything inside it
-!src/**
-!cmake/**
-!include/**
-!skills/**
+# Whitelist specific directories
+!third_party/
 !third_party/**
+!tests/
 !tests/**
+!src/
+!src/**
+!models/
+!models/**
 
-# Re-ignore compiled object files anywhere
+# Re-ignore artifacts (even in whitelisted directories)
 *.o
 *.a
-
-# Re-ignore binary
-Achai
-
-# Ignore build artifacts
+*.so
+*.dylib
+*.dll
 build/
 build_arm/
-build_arm_deps/
-cmake-build-*/
-
-# Ignore runtime data (keep directories)
-/workspace/*
-!/workspace/.keep
-
-/memory/*
-!/memory/.keep
-
-/logs/*
-!/logs/.keep
-
-/models/*
-!/models/.keep
-!/models/embedding/
-
-/models/embedding/*
-!/models/embedding/.keep
-!/models/embedding/bge-small-zh-v1.5-f32.gguf
-
-/prompt/*
-!/prompt/.keep
-
-.env
-
-# OS specific
 .DS_Store

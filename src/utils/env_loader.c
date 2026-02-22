@@ -53,7 +53,10 @@ static int load_file(const char* filepath) {
 
             // setenv(key, value, 0) -> 0 means do not overwrite existing env vars
             if (setenv(key, value, 0) == 0) {
+                // printf("[EnvLoader] Loaded: %s=%s\n", key, value);
                 count++;
+            } else {
+                // printf("[EnvLoader] Skipped (exists): %s\n", key);
             }
         }
     }
@@ -63,23 +66,27 @@ static int load_file(const char* filepath) {
 }
 
 int load_dotenv(void) {
+    int loaded = 0;
+
     // 1. Try current directory
+    // We use setenv with overwrite=0, so the first loaded file has higher priority.
     if (load_file(".env") >= 0) {
         // LOG_I("Loaded .env from current directory.");
-        return 0;
+        loaded = 1;
     }
 
     // 2. Try parent directory (useful for build/ directory)
+    // This allows cascading configuration: build/.env overrides ../.env
     if (load_file("../.env") >= 0) {
         // LOG_I("Loaded .env from parent directory.");
-        return 0;
+        loaded = 1;
     }
 
     // 3. Try ../../.env just in case
     if (load_file("../../.env") >= 0) {
-        return 0;
+        loaded = 1;
     }
 
     // Not found is not necessarily an error (maybe relying on system env)
-    return -1;
+    return loaded ? 0 : -1;
 }

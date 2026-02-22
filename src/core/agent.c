@@ -392,31 +392,8 @@ Agent* agent_init(const char* model_id) {
     agent->config.model_id = model_id ? strdup(model_id) : NULL;
 
     // Load System Prompt from file or fallback to default
-    char* sys_prompt = NULL;
-    const char* sys_prompt_path = getenv("ACHAI_SYSTEM_PROMPT_PATH");
-    
-    if (sys_prompt_path) {
-        FILE* f = fopen(sys_prompt_path, "r");
-        if (f) {
-            fseek(f, 0, SEEK_END);
-            long length = ftell(f);
-            fseek(f, 0, SEEK_SET);
-            if (length > 0) {
-                sys_prompt = malloc(length + 1);
-                if (sys_prompt) {
-                    fread(sys_prompt, 1, length, f);
-                    sys_prompt[length] = '\0';
-                }
-            }
-            fclose(f);
-        } else {
-            LOG_E("Failed to open system prompt file: %s", sys_prompt_path);
-        }
-    }
-
-    if (!sys_prompt) {
-        LOG_W("Using hardcoded default system prompt.");
-        const char* default_prompt = 
+    // 1. Start with hardcoded default
+    const char* default_prompt = 
         "你是 Achai 智能体，严格按照 Think->Act->Observe 循环执行。\n"
         "\n"
         "上下文分为多个功能区域，每块区域用途如下：\n"
@@ -459,18 +436,43 @@ Agent* agent_init(const char* model_id) {
         "  \"Act3\":{},\n"
         "  \"Act4\":{},\n"
         "  \"Act5\":{}\n"
-        "}(没有Act时，可直接填写{})]\n"
+        "}(没有Act时，可直接填写{})\n"
         "\n"
         "Observe: 你分析得出的结论，内容为字符串。\n"
         "\n"
         "Finished: 是否完成全部task。填True/False。对于一些简单的，可以直接回答的非任务型对话，直接填True不需要进入循环\n"
         "\n"
-        "Answer: 当Finished为True时，此处填写对用户的最终回复内容。";
-        sys_prompt = strdup(default_prompt);
+        "Answer: 当Finished为True时，此处填写对用户的最终回复内容。当Finished为False时，此处填写对用户的中间回复内容。";
+
+    sds sys_prompt = sdsnew(default_prompt);
+
+    // 2. Append from file if exists
+    const char* sys_prompt_path = getenv("ACHAI_SYSTEM_PROMPT_PATH");
+    if (!sys_prompt_path) sys_prompt_path = "prompt/system_prompt.md";
+
+    FILE* f = fopen(sys_prompt_path, "r");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long length = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (length > 0) {
+            char* file_content = malloc(length + 1);
+            if (file_content) {
+                fread(file_content, 1, length, f);
+                file_content[length] = '\0';
+                sys_prompt = sdscat(sys_prompt, "\n\n");
+                sys_prompt = sdscat(sys_prompt, file_content);
+                free(file_content);
+            }
+        }
+        fclose(f);
+        LOG_I("Appended system prompt from file: %s", sys_prompt_path);
+    } else {
+        LOG_W("System prompt file not found: %s (using default only)", sys_prompt_path);
     }
     
     context_set_system_prompt(agent->context, sys_prompt);
-    free(sys_prompt); // sys_prompt is allocated by malloc/strdup, so free is correct here.
+    sdsfree(sys_prompt);
     
     const char* skills_dir = getenv("ACHAI_SKILLS_DIR");
     if (!skills_dir) skills_dir = "skills";

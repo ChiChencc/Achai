@@ -1,5 +1,6 @@
 #include "tools.h"
 #include <stdio.h>
+#include "../iot/iot_config.h"
 
 // Forward declarations of tool implementation functions
 char* tool_run_shell(cJSON* args, void* user_data);
@@ -10,6 +11,8 @@ char* tool_alarm(cJSON* args, void* user_data);
 char* tool_load_history(cJSON* args, void* user_data);
 char* tool_my_add(cJSON* args, void* user_data);
 char* tool_query_kv_memory(cJSON* args, void* user_data);
+char* tool_get_iot_status(cJSON* args, void* user_data);
+char* tool_set_iot(cJSON* args, void* user_data);
 
 
 // Register all available tools
@@ -86,6 +89,61 @@ void tools_register_all(void) {
         "Query structured Key-Value memory. Use this to find specific information like user preferences, project configs, etc. Input is a search pattern (fuzzy match).*Only when you can't find anything in the <chat> area that can be used to solve the problem*", 
         "[\"pattern\"]", 
         tool_query_kv_memory,
+        NULL
+    );
+
+    printf("[TOOL] get_iot_status\n");
+
+    // Dynamically build description with available devices
+    static char iot_desc[1024];
+    int dev_count = 0;
+    const IoTDevice* devices = iot_config_get_all_devices(&dev_count);
+    
+    strcpy(iot_desc, "Get current status of IoT devices. Argument 'device_name' is optional. Available devices: ");
+    for (int i = 0; i < dev_count; i++) {
+        // Only list readable devices (or all, since we are getting status)
+        // Future: for control tool, filter by IOT_ACCESS_READ_WRITE
+        if (i > 0) strcat(iot_desc, ", ");
+        strncat(iot_desc, devices[i].name, sizeof(iot_desc) - strlen(iot_desc) - 1);
+        
+        // Optional: Indicate if it is read-only
+        if (devices[i].access == IOT_ACCESS_READ) {
+             strncat(iot_desc, "(RO)", sizeof(iot_desc) - strlen(iot_desc) - 1);
+        }
+    }
+    
+    tools_register(
+        "get_iot_status",
+        iot_desc,
+        "[\"device_name\"]",
+        tool_get_iot_status,
+        NULL
+    );
+
+    printf("[TOOL] set_iot\n");
+    
+    // Dynamically build description for controllable devices
+    static char set_iot_desc[1024];
+    strcpy(set_iot_desc, "Control IoT devices. Available targets: ");
+    int writable_count = 0;
+    
+    for (int i = 0; i < dev_count; i++) {
+        if (devices[i].access == IOT_ACCESS_WRITE) {
+            if (writable_count > 0) strcat(set_iot_desc, ", ");
+            strncat(set_iot_desc, devices[i].name, sizeof(set_iot_desc) - strlen(set_iot_desc) - 1);
+            writable_count++;
+        }
+    }
+    
+    if (writable_count == 0) {
+        strcat(set_iot_desc, "(None available)");
+    }
+
+    tools_register(
+        "set_iot",
+        set_iot_desc,
+        "[\"device_name\", \"value\"]",
+        tool_set_iot,
         NULL
     );
 
