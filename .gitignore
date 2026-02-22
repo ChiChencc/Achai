@@ -9,6 +9,10 @@
 !build.sh
 !CMakeLists.txt
 !README.md
+!LICENSE
+!AGENTS.md
+!skills/
+!skills/**
 
 # Whitelist specific directories
 !third_party/

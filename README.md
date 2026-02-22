@@ -10,7 +10,8 @@ Achai 是一个基于 C 语言构建的高性能、轻量级 AI Agent 运行时�
 *   **工具与技能**:
     *   **内置工具**: Shell 命令执行、文件读写、定时器、闹钟等。
     *   **动态技能**: 支持通过 `skills/` 目录动态加载外部技能配置。
-    *   **Web & MCP**: (开发中) 集成联网搜索与 MCP 协议，连接更广阔的世界。
+    *   **IoT 控制**: 内置 IoT 管理模块，支持通过配置文件 (`iot_config.json`) 定义设备，并进行读写操作。
+    *   **Web & MCP**: 集成 MCP 协议，支持连接本地或远程的 MCP 服务。
 *   **异步架构**: 基于 Reactor 模式的事件驱动设计，集成 Paho MQTT，实现非阻塞 I/O。
 *   **长短期记忆**:
     *   **短期记忆**: JSON 文件实时存储最近对话。
@@ -172,7 +173,46 @@ MQTT_TOPIC_OUT=achai/chat/out
 # (可选) MQTT 用户名和密码
 # MQTT_USERNAME=user
 # MQTT_PASSWORD=pass
+
+# --- IoT 配置 (IoT) ---
+# IoT 配置文件路径 (默认: config/iot_config.json)
+ACHAI_IOT_CONFIG=config/iot_config.json
+# IoT 数据库路径 (默认: iot.db)
+ACHAI_IOT_DB=iot.db
+
+
 ```
+
+### IoT 配置文件 (iot_config.json)
+
+Achai 使用 `config/iot_config.json` 定义 IoT 设备。支持 **只读 (read)** 和 **只写 (write)** 两种权限。
+
+**配置示例：**
+
+```json
+{
+  "devices": [
+    {
+      "name": "living_room_temp",
+      "topic": "achai/sensor/temp",
+      "type": "float",
+      "unit": "°C",
+      "access": "read"
+    },
+    {
+      "name": "kitchen_light_control",
+      "topic": "achai/kitchen/light/set",
+      "type": "string",
+      "unit": "mode",
+      "access": "write"
+    }
+  ]
+}
+```
+
+*   **access="read"**: 设备为只读（如传感器）。系统会自动订阅 `topic`，接收到的消息会存入本地数据库 `iot.db`。
+*   **access="write"**: 设备为只写（如控制器）。Agent 可以使用 `set_iot` 工具向 `topic` 发送指令，但不会订阅该主题，也不会将指令存入数据库。
+*   **type**: 支持 `int`, `float`, `bool`, `string`。系统会自动进行类型转换和校验。
 
 ### MCP 服务配置 (mcp_config.json)
 
@@ -257,6 +297,7 @@ Achai 启动后会自动连接配置的 MQTT Broker。
 *   `skills/`: 技能定义文件 (Markdown 格式)
 *   `workspace/`: Agent 运行时产生的文件存储位置
 *   `memory/`: 长期记忆数据库存放位置
+*   `config/`: 配置文件存放位置 (如 iot_config.json)
 *   `prompt/`: 系统提示词模板存放位置
 *   `logs/`: 运行时日志存放位置
 *   `models/`: 本地模型存放位置 (需自行下载模型文件)
@@ -519,3 +560,9 @@ Achai 启动时会自动读取 `mcp_config.json`，启动配置的子进程，�
 ## 📝 开发手册
 
 更多关于项目架构、代码结构和开发规范的详细信息，请参阅 [AGENTS.md](AGENTS.md)。
+
+## 📄 许可证 (License)
+
+本项目基于 MIT 许可证开源。详情请参阅 [LICENSE](LICENSE) 文件。
+
+Copyright (c) 2024-2025 Achai

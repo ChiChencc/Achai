@@ -152,6 +152,8 @@ achai/
         *   `write_file`: 支持向工作区内的文件写入内容。
         *   `set_timer`: 支持自然语言倒计时 (e.g., "10s", "1h30m")。
         *   `set_alarm`: 支持复杂模式闹钟 (Relative/Weekday/Absolute JSON schema)。
+        *   `get_iot_status`: 获取 IoT 设备状态。
+        *   `set_iot`: 控制 IoT 设备。
     *   [x] **Tool Registry**: 实现了静态工具注册机制 (`src/tools/tool_list.c`)。
     *   [x] **Skills**: 定义了 `user-hobby` 示例技能，并支持动态加载。
 
@@ -180,7 +182,15 @@ achai/
     *   [x] **Tool Discovery**: 实现了 `tools/list` 协议，自动发现 MCP Server 提供的工具。
     *   [x] **Integration**: 实现了动态工具注册 (`Dynamic Registration`)，将 MCP 工具映射为 Agent 可用的本地工具 (`tools_register`)。
 
-
+7.  **IoT 集成 (Internet of Things)**
+    *   [x] **Config Management**: 支持通过 `iot_config.json` 动态加载设备配置（名称、Topic、类型、权限）。
+    *   [x] **Device Control**: 
+        *   `read` 权限设备：自动订阅 MQTT Topic，实时更新本地数据库 (`iot.db`)。
+        *   `write` 权限设备：提供 `set_iot` 工具，向指定 MQTT Topic 发布控制指令。
+    *   [x] **State Persistence**: 使用 SQLite (`iot.db`) 持久化存储设备最新状态，支持离线查询。
+    *   [x] **Tools**:
+        *   `get_iot_status`: 查询设备实时状态（从本地 DB 读取，无需等待 MQTT 回包）。
+        *   `set_iot`: 控制设备（直接发布 MQTT 消息）。
 
 ### 待开发 (Planned)
 *   **Local LLM**: 集成 llama.cpp (Generation Mode)。
